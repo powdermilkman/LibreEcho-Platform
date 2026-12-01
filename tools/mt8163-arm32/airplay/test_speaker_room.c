@@ -14,6 +14,7 @@
 #include "speaker_dsp.h"
 #include "biscuit_speaker_dsp.h"
 #include "speaker_room.h"
+#include "speaker_correction.h"
 
 #define TEST_TWO_PI 6.28318530717958647692
 #define RATE 48000.0
@@ -180,6 +181,19 @@ static void test_biscuit(void)
 	check(fabs(10.0 * log10(out / in) + 9.0) < 0.3, "biscuit room stage cuts 9 dB");
 }
 
+static void test_speaker_correction(void)
+{
+	struct speaker_room r;
+
+	printf("speaker correction\n");
+	speaker_correction_builtin(0, &r);
+	check(r.count == SPEAKER_CORRECTION_RADAR_COUNT && r.count <= SPEAKER_ROOM_MAX_FILTERS,
+	      "Radar table fits the stage");
+	speaker_correction_builtin(1, &r);
+	check(r.count == SPEAKER_CORRECTION_BISCUIT_COUNT && r.count <= SPEAKER_ROOM_MAX_FILTERS,
+	      "Dot table fits the stage");
+}
+
 int main(void)
 {
 	test_parse();
@@ -187,6 +201,7 @@ int main(void)
 	test_transparent();
 	test_fade();
 	test_biscuit();
+	test_speaker_correction();
 	if (failures) {
 		printf("%d failure(s)\n", failures);
 		return 1;

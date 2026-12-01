@@ -95,6 +95,7 @@ struct speaker_dsp {
 	int next_active;
 	struct speaker_dsp_owner_eq owner; /* after the volume blend, before MBCL */
 	struct speaker_room_eq room; /* room correction, after the owner stage */
+	struct speaker_room_eq speaker; /* speaker correction, before the owner stage */
 	float boost_gain; /* owner makeup before MBCL; 1.0f is stock */
 	float boost_target; /* where a live boost ramp ends */
 	int boost_ramp; /* frames left in the boost ramp */
@@ -258,6 +259,7 @@ static inline void speaker_dsp_init(struct speaker_dsp *dsp, int volume_percent)
 	dsp->next_active = 0;
 	memset(&dsp->owner, 0, sizeof(dsp->owner));
 	speaker_room_init(&dsp->room);
+	speaker_room_init(&dsp->speaker);
 	dsp->boost_gain = 1.0f;
 	dsp->boost_target = 1.0f;
 	dsp->boost_ramp = 0;
@@ -477,6 +479,8 @@ static inline float speaker_dsp_equalize_f(struct speaker_dsp *dsp, float sample
 				speaker_dsp_set_volume(dsp, queued);
 		}
 	}
+	if (dsp->speaker.on || dsp->speaker.fade)
+		x = (float)speaker_room_process(&dsp->speaker, (double)x);
 	x = speaker_dsp_owner_process(&dsp->owner, x);
 	if (!dsp->room.on && !dsp->room.fade)
 		return x; /* no room correction: the stock chain */
@@ -494,6 +498,20 @@ static inline void speaker_dsp_set_room(struct speaker_dsp *dsp,
 					const struct speaker_room *r)
 {
 	speaker_room_set(&dsp->room, r);
+}
+
+/* Speaker correction (speaker_correction.h): same filter form as the room
+ * stage, run before the owner equaliser. */
+static inline void speaker_dsp_set_speaker(struct speaker_dsp *dsp,
+					   const struct speaker_room *r)
+{
+	speaker_room_set(&dsp->speaker, r);
+}
+
+static inline void speaker_dsp_fade_speaker(struct speaker_dsp *dsp,
+					    const struct speaker_room *r)
+{
+	speaker_room_fade(&dsp->speaker, r);
 }
 
 static inline void speaker_dsp_fade_room(struct speaker_dsp *dsp,

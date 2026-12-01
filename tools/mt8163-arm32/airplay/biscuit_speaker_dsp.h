@@ -143,6 +143,8 @@ struct biscuit_dsp {
 	struct biscuit_owner_eq owner;
 	/* Room equaliser (speaker_room.h), right after the owner equaliser. */
 	struct speaker_room_eq room;
+	/* Speaker correction (speaker_correction.h), before the owner equaliser. */
+	struct speaker_room_eq speaker;
 	/* Owner makeup (linear) before the compressors and limiters; 1.0 is
 	 * stock.  The limiters still bound the output after the boost.  A live
 	 * change ramps boost to boost_target over boost_ramp frames. */
@@ -512,6 +514,16 @@ static inline void biscuit_dsp_set_room(struct biscuit_dsp *d, const struct spea
 	speaker_room_set(&d->room, r);
 }
 
+static inline void biscuit_dsp_set_speaker(struct biscuit_dsp *d, const struct speaker_room *r)
+{
+	speaker_room_set(&d->speaker, r);
+}
+
+static inline void biscuit_dsp_fade_speaker(struct biscuit_dsp *d, const struct speaker_room *r)
+{
+	speaker_room_fade(&d->speaker, r);
+}
+
 static inline void biscuit_dsp_fade_room(struct biscuit_dsp *d, const struct speaker_room *r)
 {
 	speaker_room_fade(&d->room, r);
@@ -527,7 +539,7 @@ static inline void biscuit_dsp_set_volume(struct biscuit_dsp *d, int volume)
 	if ((volume >= 0) != d->eq_active) {
 		float bass_makeup_db = d->bass_makeup_db;
 		struct biscuit_owner_eq owner = d->owner;
-		struct speaker_room_eq room = d->room;
+		struct speaker_room_eq room = d->room, speaker = d->speaker;
 		double boost = d->boost, boost_target = d->boost_target;
 		int boost_ramp = d->boost_ramp;
 
@@ -535,6 +547,7 @@ static inline void biscuit_dsp_set_volume(struct biscuit_dsp *d, int volume)
 		biscuit_dsp_configure(d, bass_makeup_db);
 		d->owner = owner;
 		d->room = room;
+		d->speaker = speaker;
 		d->boost = boost;
 		d->boost_target = boost_target;
 		d->boost_ramp = boost_ramp;
@@ -557,6 +570,7 @@ static inline double biscuit_dsp_bus(struct biscuit_dsp *d, double x)
 	if (d->eq_active)
 		for (i = 0; i < BISCUIT_EQ_SECTIONS; ++i)
 			x = biscuit_step(&d->eq[i], x);
+	x = speaker_room_process(&d->speaker, x);
 	x = biscuit_owner_process(&d->owner, x);
 	x = speaker_room_process(&d->room, x);
 	if (d->ramp > 0) {
