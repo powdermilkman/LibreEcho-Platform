@@ -58,7 +58,7 @@ WIRELESS_TOOLS_VERSION = "30~pre9"
 WIRELESS_TOOLS_SOURCE_SHA256 = "abd9c5c98abf1fdd11892ac2f8a56737544fe101e1be27c6241a564948f34c63"
 WIRELESS_TOOLS_SOURCE_URL = "https://archive.ubuntu.com/ubuntu/pool/main/w/wireless-tools/wireless-tools_30~pre9.orig.tar.gz"
 
-INIT_SHA256 = "38e4321375bb1b09375b85d9689e1511988677084366a40d4304136ee7abe16e"
+INIT_SHA256 = "49231d3b3897e6fcecb097db2c070ea82414f8081ef7a58468a07de7d4aedd65"
 BOOT_ENVELOPE_SHA256 = "e83e11b9ef8338cf3262144870790d2b005df16baf4d119849658943e64bbf7a"
 OVERLAY_FILES = {
     "default.prop": 0o644,
@@ -189,6 +189,7 @@ UI_INIT_NAMES = {
     "etc/init.d/libreecho-sttd.init",
     "etc/init.d/libreecho-agentd.init",
     "etc/init.d/libreecho-esphomed.init",
+    "etc/init.d/libreecho-soundd.init",
 }
 UI_FIXED_NAMES = UI_BINARY_NAMES | UI_INIT_NAMES | {
     "etc/libreecho/web-config.json",

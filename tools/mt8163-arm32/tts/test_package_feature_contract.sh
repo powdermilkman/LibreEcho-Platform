@@ -117,4 +117,28 @@ if LIBREECHO_PIPELINE_ROOT="$root/pipeline" \
   exit 1
 fi
 
+# Sound events are optional members of this payload. Without them nothing
+# changes; with them, both inputs are required and the model must be the
+# reviewed YAMNet conversion.
+test ! -e "$root/tts.squashfs.out.root/usr/local/sbin/libreecho-soundd"
+test ! -e "$root/tts.squashfs.out.root/usr/local/share/libreecho/sound"
+printf 'not yamnet' >"$root/not-yamnet.onnx"
+sound_case() {
+  rm -rf "$root/sound.out" "$root/sound.out.root" "$root/sound.manifest.json"
+  env "$@" LIBREECHO_PIPELINE_ROOT="$root/pipeline" \
+    "$script" "$ttsd" "$northern" "$female" "$tokens" "$input" \
+    "$root/sound.out" "$root/sound.manifest.json" >"$root/sound.log" 2>&1
+}
+if sound_case LIBREECHO_SOUNDD="$ttsd"; then
+  echo 'ERROR: a sound daemon without its model was accepted' >&2
+  exit 1
+fi
+grep -q 'sound events input is missing' "$root/sound.log"
+if sound_case LIBREECHO_SOUNDD="$ttsd" LIBREECHO_SOUND_MODEL="$root/not-yamnet.onnx"; then
+  echo 'ERROR: an unreviewed sound model was accepted' >&2
+  exit 1
+fi
+grep -q 'not the reviewed YAMNet conversion' "$root/sound.log"
+test ! -e "$root/sound.out.root"
+
 echo 'TTS eSpeak data packaging behavior: ok'

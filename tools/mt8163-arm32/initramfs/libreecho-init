@@ -2277,13 +2277,17 @@ start_ui_services()
         fi
         log ui-services-redistributable-without-wakeword
     fi
+    # Sound events ride in the voice (TTS) add-on, which is mounted by now.
+    # Their init starts nothing when the add-on carries no sound model, and
+    # the daemon stays idle until the owner turns sound events on.
+    services="$services soundd"
     fi
     if [ "$feature_degraded" = 1 ]; then
         # Feature payloads are unavailable: keep the platform (network, audio,
         # buttons, LEDs, Bluetooth, web) and drop only payload-backed daemons.
         degraded_services=
         for kept in $services; do
-            case "$kept" in waked|ttsd|airplayd|sttd|agentd) ;;
+            case "$kept" in waked|ttsd|airplayd|sttd|agentd|soundd) ;;
                 *) degraded_services="$degraded_services $kept" ;;
             esac
         done
