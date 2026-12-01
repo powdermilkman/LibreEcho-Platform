@@ -237,10 +237,14 @@ is the owner's residual media level under higher-priority audio: media,
 AirPlay and Sendspin under the system, announcement or alarm bus take that
 amplitude percentage instead of the compiled `MEDIA_DUCK_Q15` (~25 %); the
 alarm still mutes them. Absent or malformed means the compiled default.
-While `duck.volume` exists, a fresh `duck.hold` (a regular file esphomed
+A fresh `duck.hold` (a regular file esphomed
 re-touches about once a second while a Home Assistant voice turn listens or
 thinks, and removes at playback or turn end) ducks media with no priority
-audio playing; a hold older than 3 s, or dated in the future, is ignored.
+audio playing, at the owner's level or the compiled one; a hold older than
+3 s, or dated in the future, is ignored. The duck fades rather than steps:
+about 40 ms down when priority audio or a hold appears and about 400 ms back
+up, so a reply that arrives in bursts does not make music pump. A period
+with no media in it snaps to the target, so music never starts mid-fade.
 The first AirPlay period waits for matching marker/callback/ack identity;
 replacement callbacks retain the last valid gain temporarily without
 re-holding audio, then fail closed on prolonged ack loss. Generic media and

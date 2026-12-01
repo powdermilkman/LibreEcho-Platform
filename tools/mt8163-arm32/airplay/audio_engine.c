@@ -1376,7 +1376,7 @@ static int read_reply_volume(const char *root)
  * Owner media duck level (LibreEcho-UI #550).  audiod publishes the residual
  * media level under higher-priority audio as duck.volume, a logical 0..100
  * amplitude percent beside reply.volume; it is absent while the compiled
- * MEDIA_DUCK_Q15 (~25 %) applies.  While a level is published, esphomed may
+ * MEDIA_DUCK_Q15 (~25 %) applies.  At either level esphomed may
  * also hold the duck for a whole voice turn (wake to reply) with duck.hold:
  * an empty regular file it re-touches about once a second while the turn is
  * listening or thinking, and removes at playback start or turn end.  A hold
@@ -1417,12 +1417,51 @@ static void apply_duck_settings(const char *root)
 	int percent = read_percent_file(root, DUCK_VOLUME_FILE);
 
 	media_duck_q15 = duck_percent_q15(percent);
-	media_duck_hold = percent >= 0 && duck_hold_fresh(root, time(NULL));
+	/* The hold applies at the compiled level too: music is always ducked
+	 * for a whole voice turn, and the owner's level only says how far. */
+	media_duck_hold = duck_hold_fresh(root, time(NULL));
 }
 
-static int32_t media_duck_gain(int32_t gain)
+/*
+ * Duck fade.  The duck used to switch between unity and the ducked level in
+ * one sample, on the period a priority bus appeared or emptied: an audible
+ * step down, a step back up, and pumping whenever a reply arrived in bursts
+ * with an empty period between them.  The run loop now moves the applied
+ * factor toward its target a little each frame: DUCK_ATTACK_MS for the full
+ * swing down, so the first syllable of a reply is not buried, and the slower
+ * DUCK_RELEASE_MS back up.  The state is Q23 so the release step is not
+ * rounded away.  media_duck_frame_q15 is the factor for the frame being
+ * mixed; -1 outside the run loop means "no fade", so a caller of
+ * mix_sources_frame() alone gets the target at once.  A period with no
+ * media in it snaps the state to the target, since there is nothing to fade.
+ */
+#define DUCK_ATTACK_MS 40
+#define DUCK_RELEASE_MS 400
+#define DUCK_UNITY_Q23 (32768 << 8)
+static int32_t media_duck_state_q23 = DUCK_UNITY_Q23;
+static int32_t media_duck_frame_q15 = -1;
+
+static int32_t media_duck_step_q23(unsigned int ms)
 {
-	return (int32_t)(((int64_t)gain * media_duck_q15) >> 15);
+	return (int32_t)((int64_t)DUCK_UNITY_Q23 * 1000 /
+			 ((int64_t)DEFAULT_RATE * ms));
+}
+
+/* Advance the fade by one frame toward target_q15 and publish the factor. */
+static void media_duck_advance(int32_t target_q15)
+{
+	int32_t target = target_q15 << 8;
+
+	if (media_duck_state_q23 > target) {
+		media_duck_state_q23 -= media_duck_step_q23(DUCK_ATTACK_MS);
+		if (media_duck_state_q23 < target)
+			media_duck_state_q23 = target;
+	} else if (media_duck_state_q23 < target) {
+		media_duck_state_q23 += media_duck_step_q23(DUCK_RELEASE_MS);
+		if (media_duck_state_q23 > target)
+			media_duck_state_q23 = target;
+	}
+	media_duck_frame_q15 = media_duck_state_q23 >> 8;
 }
 
 /* Refresh the reply level once per period, beside the master read. */
@@ -2096,16 +2135,25 @@ static float music_avl_period_gain(const struct source_bus *sources)
 	}
 }
 
+/* What media is scaled by this period: 0 under an alarm, the duck level
+ * under any other priority audio or a voice-turn hold, unity otherwise. */
+static int32_t media_duck_target_q15(const struct source_bus *sources)
+{
+	if (source_period_ready(&sources[SOURCE_ALARM]))
+		return 0;
+	if (source_period_ready(&sources[SOURCE_SYSTEM]) ||
+	    source_period_ready(&sources[SOURCE_ANNOUNCEMENT]) ||
+	    media_duck_hold)
+		return media_duck_q15;
+	return 32768;
+}
+
 static int32_t mix_sources_frame(const struct source_bus *sources,
 				 const int16_t *sendspin,
 				 size_t sendspin_frames, size_t frame)
 {
-    int higher_priority =
-        source_period_ready(&sources[SOURCE_SYSTEM]) ||
-        source_period_ready(&sources[SOURCE_ANNOUNCEMENT]) ||
-        source_period_ready(&sources[SOURCE_ALARM]) ||
-        media_duck_hold;
-    int alarm_active = source_period_ready(&sources[SOURCE_ALARM]);
+    int32_t duck_q15 = media_duck_frame_q15 >= 0 ?
+        media_duck_frame_q15 : media_duck_target_q15(sources);
     int32_t mixed = 0;
     unsigned int source;
 
@@ -2126,11 +2174,8 @@ static int32_t mix_sources_frame(const struct source_bus *sources,
 		gain = sources[source].gain_q15;
 		if (source == SOURCE_MEDIA || source == SOURCE_AIRPLAY)
 			gain = (int32_t)(((int64_t)gain * avl_frame_q15) >> 15);
-		if ((source == SOURCE_MEDIA || source == SOURCE_AIRPLAY) && alarm_active)
-			gain = 0;
-		else if ((source == SOURCE_MEDIA || source == SOURCE_AIRPLAY) &&
-			 higher_priority)
-			gain = media_duck_gain(gain);
+		if (source == SOURCE_MEDIA || source == SOURCE_AIRPLAY)
+			gain = (int32_t)(((int64_t)gain * duck_q15) >> 15);
 		mixed += (int32_t)(((int64_t)mono * gain) >> 15);
 	}
 	/*
@@ -2143,13 +2188,7 @@ static int32_t mix_sources_frame(const struct source_bus *sources,
 	if (sendspin && frame < sendspin_frames) {
 		int32_t mono = ((int32_t)sendspin[frame * OUTPUT_CHANNELS] +
 				(int32_t)sendspin[frame * OUTPUT_CHANNELS + 1]) / 2;
-		int32_t gain = 32768;
-
-		if (alarm_active)
-			gain = 0;
-		else if (higher_priority)
-			gain = media_duck_gain(gain);
-		mixed += (int32_t)(((int64_t)mono * gain) >> 15);
+		mixed += (int32_t)(((int64_t)mono * duck_q15) >> 15);
 	}
 	return mixed;
 }
@@ -2567,7 +2606,14 @@ static void render_period(struct source_bus *sources,
 	size_t frame;
 	float avl_start = avl_gain, avl_end = music_avl_period_gain(sources);
 	int reply_separate = reply_target_q15 >= 0;
+	int32_t duck_target_q15 = media_duck_target_q15(sources);
 
+	/* With no media in this period there is nothing to fade: music that
+	 * starts under (or after) priority audio starts at the right level. */
+	if (sendspin_frames == 0 &&
+	    !source_period_ready(&sources[SOURCE_MEDIA]) &&
+	    !source_period_ready(&sources[SOURCE_AIRPLAY]))
+		media_duck_state_q23 = duck_target_q15 << 8;
 	avl_gain = avl_end;
 	/* A newly separate reply level starts from the master it replaces. */
 	if (!reply_separate)
@@ -2581,6 +2627,8 @@ static void render_period(struct source_bus *sources,
 		avl_frame_q15 = (int32_t)lrintf(32768.0f *
 			(avl_start + (avl_end - avl_start) *
 			 (float)(frame + 1) / (float)PERIOD_SIZE));
+		/* Fade the duck across frames: no steps in or out of it. */
+		media_duck_advance(duck_target_q15);
 		mixed = mix_sources_frame(sources, sendspin, sendspin_frames,
 						  frame);
 		if (reply_separate) {
@@ -2638,6 +2686,7 @@ static void render_period(struct source_bus *sources,
         output[frame * OUTPUT_CHANNELS] = rendered;
         output[frame * OUTPUT_CHANNELS + 1] = rendered;
     }
+	media_duck_frame_q15 = -1;
 }
 
 /* Shared codec-equivalent mapping: logical 1..100 spans -60..-12 dB on a

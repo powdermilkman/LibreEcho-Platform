@@ -6,14 +6,18 @@ audio_engine.c is compiled in.  The driver writes <root>/duck.volume and
 engine's own apply_duck_settings() and mix_sources_frame():
 
 - without duck.volume, media and Sendspin under a priority bus keep the
-  compiled MEDIA_DUCK_Q15, bit for bit, and a duck.hold file is ignored;
+  compiled MEDIA_DUCK_Q15, bit for bit, and a fresh duck.hold ducks to it;
 - with duck.volume N, media, AirPlay and Sendspin under a priority bus take
   N percent (0 mutes, 100 leaves them at unity); the priority bus itself and
   the alarm mute are unchanged;
 - malformed or out-of-range duck.volume content means the compiled default;
-- a fresh duck.hold ducks media with no priority audio while a level is set;
-  a stale hold, one dated in the future, or one that is not a regular file
-  does not.
+- a fresh duck.hold ducks media with no priority audio, at the owner's level
+  or the compiled one; a stale hold, one dated in the future, or one that is
+  not a regular file does not;
+- inside render_period() the duck fades instead of stepping: the full swing
+  down takes DUCK_ATTACK_MS and back up DUCK_RELEASE_MS, monotonically and in
+  small steps, an alarm fades media to silence, and a period with no media
+  snaps to the target so music never starts mid-fade.
 """
 import subprocess, sys, tempfile
 from pathlib import Path
@@ -115,8 +119,12 @@ int main(int argc, char **argv)
     CHECK(media_mix(0) == 10000, "media alone was changed");
     CHECK(media_mix(1) == compiled + 2000, "default duck is not MEDIA_DUCK_Q15");
     CHECK(sendspin_mix(1) == compiled + 2000, "default Sendspin duck is not MEDIA_DUCK_Q15");
+    /* A voice-turn hold ducks at the compiled level too. */
     hold(0);
-    CHECK(media_mix(0) == 10000, "a hold without duck.volume ducked media");
+    CHECK(media_mix(0) == compiled, "a hold without duck.volume did not duck at the default");
+    CHECK(sendspin_mix(0) == compiled, "a hold without duck.volume did not duck Sendspin");
+    hold(10);
+    CHECK(media_mix(0) == 10000, "a stale hold without duck.volume ducked media");
     put("duck.hold", NULL);
 
     /* Owner levels. */
@@ -150,7 +158,7 @@ int main(int argc, char **argv)
         }
     }
 
-    /* Voice-turn hold, only while a level is published. */
+    /* Voice-turn hold at the owner's level. */
     put("duck.volume", "10\n");
     hold(0);
     CHECK(media_mix(0) == (int32_t)((10000LL * 3277) >> 15), "fresh hold did not duck media");
@@ -171,6 +179,79 @@ int main(int argc, char **argv)
         rmdir(path);
     }
     put("duck.volume", NULL);
+
+    /* Fade: render_period() moves the applied factor a little each frame. */
+    {
+        static int16_t out[PERIOD_SIZE * OUTPUT_CHANNELS], ss[PERIOD_SIZE * OUTPUT_CHANNELS];
+        static struct puffin_dynamics dynamics;
+        static struct speaker_dsp speaker;
+        const int32_t attack = (int32_t)(DEFAULT_RATE * DUCK_ATTACK_MS / 1000);
+        const int32_t release = (int32_t)(DEFAULT_RATE * DUCK_RELEASE_MS / 1000);
+        int32_t master = 32768, prev, now, n, worst = 0;
+
+        puffin_dynamics_init(&dynamics); speaker_dsp_init(&speaker, 60);
+        put("duck.hold", NULL); apply_duck_settings(root);
+        reset(); load(SOURCE_MEDIA, 10000, 1);
+        render_period(sources, NULL, 0, out, &dynamics, &speaker, 32768, &master);
+        CHECK(media_duck_state_q23 == DUCK_UNITY_Q23, "media alone moved the duck fade");
+        CHECK(media_duck_frame_q15 == -1, "render_period left a frame factor behind");
+        /* Attack: a system bus appears over playing media. */
+        load(SOURCE_SYSTEM, 2000, 1);
+        prev = 32768;
+        for (n = 1; n <= attack + 8; ++n) {
+            media_duck_advance(media_duck_target_q15(sources));
+            now = media_duck_frame_q15;
+            if (now > prev) { CHECK(0, "attack was not monotonic"); break; }
+            if (prev - now > worst) worst = prev - now;
+            if (n == 1) CHECK(now < 32768 && now > 32700, "attack stepped instead of fading");
+            if (n == attack / 2) CHECK(now > MEDIA_DUCK_Q15, "attack finished in half its time");
+            prev = now;
+        }
+        CHECK(prev == MEDIA_DUCK_Q15, "attack did not settle on the duck level");
+        CHECK(worst <= 32, "attack step is audible");
+        CHECK(mix_sources_frame(sources, NULL, 0, 7) == compiled + 2000, "settled duck differs from the unfaded mix");
+        /* Release: the bus empties and media comes back slowly. */
+        load(SOURCE_SYSTEM, 0, 0);
+        worst = 0;
+        for (n = 1; n <= release + 8; ++n) {
+            media_duck_advance(media_duck_target_q15(sources));
+            now = media_duck_frame_q15;
+            if (now < prev) { CHECK(0, "release was not monotonic"); break; }
+            if (now - prev > worst) worst = now - prev;
+            if (n == attack) CHECK(now < 32768 / 2, "release was as fast as the attack");
+            if (n == release / 2) CHECK(now < 32768, "release finished in half its time");
+            prev = now;
+        }
+        CHECK(prev == 32768, "release did not return to unity");
+        CHECK(worst <= 4, "release step is audible");
+        media_duck_frame_q15 = -1;
+        /* One rendered period of attack lands partway, never past the level. */
+        media_duck_state_q23 = DUCK_UNITY_Q23;
+        load(SOURCE_SYSTEM, 2000, 1);
+        render_period(sources, NULL, 0, out, &dynamics, &speaker, 32768, &master);
+        CHECK(media_duck_state_q23 < DUCK_UNITY_Q23 && media_duck_state_q23 >= (MEDIA_DUCK_Q15 << 8),
+              "render_period did not fade the duck");
+        /* Sendspin counts as media for the fade. */
+        reset(); load(SOURCE_SYSTEM, 2000, 1);
+        for (n = 0; n < (int32_t)(PERIOD_SIZE * OUTPUT_CHANNELS); ++n) ss[n] = 10000;
+        media_duck_state_q23 = DUCK_UNITY_Q23;
+        render_period(sources, ss, PERIOD_SIZE, out, &dynamics, &speaker, 32768, &master);
+        CHECK(media_duck_state_q23 < DUCK_UNITY_Q23 && media_duck_state_q23 >= (MEDIA_DUCK_Q15 << 8),
+              "Sendspin did not fade under priority audio");
+        /* An alarm fades media all the way out. */
+        reset(); load(SOURCE_MEDIA, 10000, 1); load(SOURCE_ALARM, 2000, 1);
+        for (n = 0; n < 4; ++n)
+            render_period(sources, NULL, 0, out, &dynamics, &speaker, 32768, &master);
+        CHECK(media_duck_state_q23 == 0, "alarm did not fade media to silence");
+        /* No media in the period: snap, so later music starts at the target. */
+        reset(); load(SOURCE_SYSTEM, 2000, 1);
+        media_duck_state_q23 = DUCK_UNITY_Q23;
+        render_period(sources, NULL, 0, out, &dynamics, &speaker, 32768, &master);
+        CHECK(media_duck_state_q23 == (MEDIA_DUCK_Q15 << 8), "priority audio alone did not snap the duck");
+        reset();
+        render_period(sources, NULL, 0, out, &dynamics, &speaker, 32768, &master);
+        CHECK(media_duck_state_q23 == DUCK_UNITY_Q23, "silence did not snap the duck back to unity");
+    }
     return fails != 0;
 }
 '''
