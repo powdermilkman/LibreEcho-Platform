@@ -34,6 +34,7 @@
 #include <string.h>
 #include "speaker_mbcl.h"
 #include "speaker_boost.h"
+#include "speaker_room.h"
 
 /* M_PI is a POSIX extension and is not exposed under strict -std=c99. */
 #define SPEAKER_DSP_TWO_PI 6.28318530717958647692f
@@ -93,6 +94,7 @@ struct speaker_dsp {
 	int active;
 	int next_active;
 	struct speaker_dsp_owner_eq owner; /* after the volume blend, before MBCL */
+	struct speaker_room_eq room; /* room correction, after the owner stage */
 	float boost_gain; /* owner makeup before MBCL; 1.0f is stock */
 	float boost_target; /* where a live boost ramp ends */
 	int boost_ramp; /* frames left in the boost ramp */
@@ -255,6 +257,7 @@ static inline void speaker_dsp_init(struct speaker_dsp *dsp, int volume_percent)
 	dsp->active = 0;
 	dsp->next_active = 0;
 	memset(&dsp->owner, 0, sizeof(dsp->owner));
+	speaker_room_init(&dsp->room);
 	dsp->boost_gain = 1.0f;
 	dsp->boost_target = 1.0f;
 	dsp->boost_ramp = 0;
@@ -474,7 +477,10 @@ static inline float speaker_dsp_equalize_f(struct speaker_dsp *dsp, float sample
 				speaker_dsp_set_volume(dsp, queued);
 		}
 	}
-	return speaker_dsp_owner_process(&dsp->owner, x);
+	x = speaker_dsp_owner_process(&dsp->owner, x);
+	if (!dsp->room.on && !dsp->room.fade)
+		return x; /* no room correction: the stock chain */
+	return (float)speaker_room_process(&dsp->room, (double)x);
 }
 
 static inline float speaker_dsp_equalize(struct speaker_dsp *dsp, int32_t sample)
@@ -482,7 +488,22 @@ static inline float speaker_dsp_equalize(struct speaker_dsp *dsp, int32_t sample
 	return speaker_dsp_equalize_f(dsp, (float)sample);
 }
 
-/* The bus MBCL sees: equaliser, owner equaliser, then the owner boost. */
+/* Room equaliser (speaker_room.h): at once for playback start, crossfaded
+ * while playing.  Like the owner stage it is not part of the volume ladder. */
+static inline void speaker_dsp_set_room(struct speaker_dsp *dsp,
+					const struct speaker_room *r)
+{
+	speaker_room_set(&dsp->room, r);
+}
+
+static inline void speaker_dsp_fade_room(struct speaker_dsp *dsp,
+					 const struct speaker_room *r)
+{
+	speaker_room_fade(&dsp->room, r);
+}
+
+/* The bus MBCL sees: equaliser, owner equaliser, room equaliser, then the
+ * owner boost. */
 static inline float speaker_dsp_bus_f(struct speaker_dsp *dsp, float sample)
 {
 	float x = speaker_dsp_equalize_f(dsp, sample);
