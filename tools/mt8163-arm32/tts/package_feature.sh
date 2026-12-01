@@ -47,6 +47,34 @@ fi
   exit 1
 }
 
+# Optional sound events (libreecho-soundd and its YAMNet model) ride in this
+# payload: a separate feature id would change the signed feature set that an
+# installed updater checks. Both are given together or not at all.
+SOUNDD="${LIBREECHO_SOUNDD:-}"
+SOUND_MODEL="${LIBREECHO_SOUND_MODEL:-}"
+YAMNET_NOTICE="$SCRIPT_DIR/YAMNET-NOTICE.md"
+if [[ -n "$SOUNDD" || -n "$SOUND_MODEL" ]]; then
+  for input in "$SOUNDD" "$SOUND_MODEL" "$YAMNET_NOTICE"; do
+    [[ -n "$input" && -f "$input" && ! -L "$input" ]] || {
+      echo "ERROR: sound events input is missing or is a symlink: ${input:-<unset>}" >&2
+      exit 1
+    }
+  done
+  [[ "$(sha256sum "$SOUND_MODEL" | awk '{print $1}')" == \
+     344bfb3d31f88054db557d869d57dcd43a2dcd29ffd856234dee8a5c90191321 ]] || {
+    echo "ERROR: sound model hash is not the reviewed YAMNet conversion" >&2
+    exit 1
+  }
+  file -b "$SOUNDD" | grep -Eq 'ELF 32-bit.*ARM.*statically linked' || {
+    echo "ERROR: sound events daemon is not a static ARM32 executable" >&2
+    exit 1
+  }
+  if readelf -l "$SOUNDD" | grep -q 'Requesting program interpreter'; then
+    echo "ERROR: sound events daemon has a dynamic interpreter" >&2
+    exit 1
+  fi
+fi
+
 northern_male_sha=$(sha256sum "$NORTHERN_MALE_MODEL" | awk '{print $1}')
 female_sha=$(sha256sum "$FEMALE_MODEL" | awk '{print $1}')
 tokens_sha=$(sha256sum "$TOKENS" | awk '{print $1}')
@@ -98,6 +126,12 @@ install -m 0644 "$THIRD_PARTY_NOTICES" "$license_root/THIRD_PARTY_NOTICES.md"
 install -m 0644 "$NORTHERN_MODEL_CARD" "$license_root/NORTHERN-MALE-MODEL-CARD.md"
 install -m 0644 "$SOUTHERN_MODEL_CARD" "$license_root/SOUTHERN-FEMALE-MODEL-CARD.md"
 install -m 0644 "$MODEL_LICENSE" "$license_root/CC-BY-SA-4.0.txt"
+if [[ -n "$SOUNDD" ]]; then
+  install -m 0755 "$SOUNDD" "$root/usr/local/sbin/libreecho-soundd"
+  install -d "$root/usr/local/share/libreecho/sound"
+  install -m 0644 "$SOUND_MODEL" "$root/usr/local/share/libreecho/sound/yamnet.onnx"
+  install -m 0644 "$YAMNET_NOTICE" "$license_root/YAMNET-NOTICE.md"
+fi
 runtime_license_root="$license_root/runtime"
 install -d "$runtime_license_root"
 for input in "$COMMON_LICENSE_DIR"/*; do
