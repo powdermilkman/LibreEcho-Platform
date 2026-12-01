@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Behavioral tests of OTA release transport selection (real shell, fake curl).
 
-The device must prefer the project download domain and fall back to GitHub
-Releases under the organisation repository whenever the domain is unhealthy, so
-that no device depends on a personal account or a single host.
+This fork publishes signed releases on GitHub Releases of
+powdermilkman/LibreEcho and has no download domain, so by default the device
+probes no mirror and asks GitHub directly. A mirror can still be configured
+(RELEASE_MIRROR); then a healthy mirror is preferred and an unhealthy one falls
+back to GitHub.
 """
 from pathlib import Path
 import os
@@ -18,6 +20,8 @@ GENERATION = INITRAMFS / 'libreecho-generation'
 BUSYBOX = shutil.which('busybox') or '/bin/busybox'
 TAG = 'radar-puffin-build-' + 'a' * 7 + '-' + 'b' * 16 + '-' + 'c' * 16
 SHA256 = 'd' * 64
+GITHUB = 'https://github.com/powdermilkman/LibreEcho/releases'
+MIRROR = 'https://dl.example.invalid'
 
 # Records every requested URL. The health endpoint answers per $HEALTH; the dev
 # pointer answers with a valid two-line pointer from either transport.
@@ -34,7 +38,7 @@ while [ "$#" -gt 0 ]; do
 done
 printf '%s\n' "$url" >> "$CURL_LOG"
 case "$url" in
-  https://dl.libreecho.org/healthz)
+  */healthz)
     case "$HEALTH" in
       ok) body='libreecho-dl ok' ;;
       wrong) body='captive portal' ;;
@@ -53,7 +57,7 @@ exit 22
 
 
 class ReleaseSourceSelectionTests(unittest.TestCase):
-    def run_selection(self, health, channel='dev'):
+    def run_selection(self, health, channel='dev', mirror=''):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             curl = root / 'fake-curl'
@@ -71,6 +75,8 @@ class ReleaseSourceSelectionTests(unittest.TestCase):
             source = source.replace('CURL_HEADERS=/run/libreecho/ota-curl.headers',
                                     'CURL_HEADERS=' + str(update / 'curl.headers'))
             source = source.replace('BB=/bin/busybox', 'BB=' + BUSYBOX, 1)
+            if mirror:
+                source = source.replace('\nRELEASE_MIRROR=\n', f'\nRELEASE_MIRROR={mirror}\n', 1)
             source += (
                 f'\nCURL={curl}\nCA=/dev/null\nRUN_ROOT={root / "run"}\n'
                 f'TARGET_FILE={root / "target"}\nchannel={channel}\n'
@@ -92,48 +98,54 @@ class ReleaseSourceSelectionTests(unittest.TestCase):
             return result, dict(line.split('=', 1) for line in result.stdout.splitlines()
                                 if '=' in line), requested, leftovers
 
-    def test_healthy_domain_is_used_for_every_request(self):
+    def test_default_asks_the_fork_releases_without_a_mirror_probe(self):
         result, out, requested, leftovers = self.run_selection('ok')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(out['base'], 'https://dl.libreecho.org')
-        self.assertEqual(out['latest'], 'https://dl.libreecho.org/latest/download/'
-                         'libreecho-radar-puffin-dev.ota.tar')
-        self.assertEqual(out['dev'], f'https://dl.libreecho.org/download/{TAG}/'
+        self.assertEqual(out['base'], GITHUB)
+        self.assertEqual(out['latest'], GITHUB + '/latest/download/libreecho-radar-puffin-dev.ota.tar')
+        self.assertEqual(out['dev'], f'{GITHUB}/download/{TAG}/'
                          f'libreecho-radar-puffin-{TAG[len("radar-puffin-"):]}.ota.tar')
-        self.assertEqual(requested, [
-            'https://dl.libreecho.org/healthz',
-            'https://dl.libreecho.org/download/radar-puffin-dev-channel/release-pointer-v3.txt',
-        ])
+        self.assertEqual(requested, [GITHUB + '/download/radar-puffin-dev-channel/release-pointer-v3.txt'])
         self.assertEqual(leftovers, [])
 
-    def test_unhealthy_domain_falls_back_to_published_github_releases(self):
-        for health in ('down', 'http500', 'wrong'):
-            with self.subTest(health=health):
-                result, out, requested, leftovers = self.run_selection(health)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                github = 'https://github.com/aslater3/LibreEcho/releases'
-                self.assertEqual(out['base'], github)
-                self.assertEqual(out['latest'], github + '/latest/download/'
-                                 'libreecho-radar-puffin-dev.ota.tar')
-                self.assertTrue(out['dev'].startswith(github + '/download/' + TAG + '/'))
-                self.assertEqual(requested[1], github +
-                                 '/download/radar-puffin-dev-channel/release-pointer-v3.txt')
-                self.assertEqual(leftovers, [])
+    def test_no_upstream_host_is_ever_contacted(self):
+        for channel in ('dev', 'stable'):
+            with self.subTest(channel=channel):
+                _, _, requested, _ = self.run_selection('ok', channel=channel)
+                self.assertFalse([u for u in requested if 'dl.libreecho.org' in u or 'aslater3' in u], requested)
 
-    def test_stable_channel_uses_selected_latest_alias(self):
+    def test_stable_channel_uses_the_fork_latest_alias(self):
         result, out, requested, _ = self.run_selection('ok', channel='stable')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(out['latest'], 'https://dl.libreecho.org/latest/download/'
-                         'libreecho-radar-puffin-stable.ota.tar')
-        self.assertEqual(requested, ['https://dl.libreecho.org/healthz'])
+        self.assertEqual(out['latest'], GITHUB + '/latest/download/libreecho-radar-puffin-stable.ota.tar')
+        self.assertEqual(requested, [])
+
+    def test_configured_healthy_mirror_is_used_for_every_request(self):
+        result, out, requested, leftovers = self.run_selection('ok', mirror=MIRROR)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['base'], MIRROR)
+        self.assertEqual(out['latest'], MIRROR + '/latest/download/libreecho-radar-puffin-dev.ota.tar')
+        self.assertEqual(requested, [MIRROR + '/healthz',
+                                     MIRROR + '/download/radar-puffin-dev-channel/release-pointer-v3.txt'])
+        self.assertEqual(leftovers, [])
+
+    def test_unhealthy_mirror_falls_back_to_the_fork_releases(self):
+        for health in ('down', 'http500', 'wrong'):
+            with self.subTest(health=health):
+                result, out, requested, leftovers = self.run_selection(health, mirror=MIRROR)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out['base'], GITHUB)
+                self.assertTrue(out['dev'].startswith(GITHUB + '/download/' + TAG + '/'))
+                self.assertEqual(requested[1], GITHUB + '/download/radar-puffin-dev-channel/release-pointer-v3.txt')
+                self.assertEqual(leftovers, [])
 
     def test_generation_only_accepts_project_transports(self):
         for given, expected in (
-            ('https://dl.libreecho.org', 'https://dl.libreecho.org'),
-            ('https://github.com/aslater3/LibreEcho/releases', 'https://github.com/aslater3/LibreEcho/releases'),
-            ('https://github.com/LibreEcho/LibreEcho/releases', 'https://github.com/LibreEcho/LibreEcho/releases'),
-            ('https://evil.invalid', 'https://github.com/aslater3/LibreEcho/releases'),
-            ('', 'https://github.com/aslater3/LibreEcho/releases'),
+            (GITHUB, GITHUB),
+            ('https://dl.libreecho.org', GITHUB),
+            ('https://github.com/aslater3/LibreEcho/releases', GITHUB),
+            ('https://evil.invalid', GITHUB),
+            ('', GITHUB),
         ):
             with self.subTest(given=given):
                 head = GENERATION.read_text().split('\nfail() {', 1)[0]
