@@ -11,10 +11,10 @@
       "artifact": "hostapd"
     },
     "dnsmasq": {
-      "version": "2.90",
+      "version": "2.93",
       "license": "GPL-2.0-or-3.0",
-      "source_url": "https://thekelleys.org.uk/dnsmasq/dnsmasq-2.90.tar.xz",
-      "source_sha256": "8e50309bd837bfec9649a812e066c09b6988b73d749b7d293c06c57d46a109e4",
+      "source_url": "https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.xz",
+      "source_sha256": "0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19",
       "source_license": "COPYING",
       "source_license_secondary": "COPYING-v3",
       "artifact": "dnsmasq"
@@ -51,7 +51,7 @@
     "notice": "THIRD_PARTY_NOTICES.md",
     "licenses": {
       "hostapd": ["hostapd-2.10-COPYING.txt"],
-      "dnsmasq": ["dnsmasq-2.90-COPYING.txt", "dnsmasq-2.90-COPYING-v3.txt"],
+      "dnsmasq": ["dnsmasq-2.93-COPYING.txt", "dnsmasq-2.93-COPYING-v3.txt"],
       "iw": ["iw-5.19-COPYING.txt"]
     }
   },

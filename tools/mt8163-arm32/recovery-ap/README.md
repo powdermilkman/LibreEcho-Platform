@@ -194,7 +194,7 @@ offer, so a GPL binary can never ship without its source obligation recorded.
 
 The `on_image` block maps each redistributed binary to the verbatim licence
 copies that ship in the image's `libreecho-core` licence bundle
-(`hostapd-2.10-COPYING.txt`, `dnsmasq-2.90-COPYING.txt` + `-v3.txt`,
+(`hostapd-2.10-COPYING.txt`, `dnsmasq-2.93-COPYING.txt` + `-v3.txt`,
 `iw-5.19-COPYING.txt`); the emitted metadata carries those names, and the
 verifier fails an image whose metadata points at a licence copy that is not
 staged.  `THIRD_PARTY_NOTICES.md` documents the same components and the GPL
