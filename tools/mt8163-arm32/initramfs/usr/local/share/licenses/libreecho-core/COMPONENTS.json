@@ -35,9 +35,9 @@
     {
       "id": "musl",
       "license": "MIT",
-      "source": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
-      "source_archive_sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
-      "version": "1.2.5"
+      "source": "https://musl.libc.org/releases/musl-1.2.6.tar.gz",
+      "source_archive_sha256": "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
+      "version": "1.2.6"
     },
     {
       "config": "tools/mt8163-arm32/wpa-supplicant/wpa_supplicant-2.10.config",
@@ -63,10 +63,10 @@
     {
       "id": "mbedtls",
       "license": "Apache-2.0",
-      "source": "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.7/mbedtls-3.6.7.tar.bz2",
-      "source_archive_sha256": "a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6",
-      "version": "3.6.7",
-      "note": "dual-licensed Apache-2.0 OR GPL-2.0-or-later; used under Apache-2.0, see mbedtls-3.6.7-NOTICE.txt"
+      "source": "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2",
+      "source_archive_sha256": "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b",
+      "version": "3.6.8",
+      "note": "dual-licensed Apache-2.0 OR GPL-2.0-or-later; used under Apache-2.0, see mbedtls-3.6.8-NOTICE.txt"
     },
     {
       "id": "libogg",
@@ -117,10 +117,10 @@
     {
       "id": "dnsmasq",
       "license": "GPL-2.0-or-3.0",
-      "source": "https://thekelleys.org.uk/dnsmasq/dnsmasq-2.90.tar.xz",
-      "source_archive_sha256": "8e50309bd837bfec9649a812e066c09b6988b73d749b7d293c06c57d46a109e4",
-      "version": "2.90",
-      "note": "static ARM32 DHCP/DNS staged into the recovery access point; the pinned upstream archive is its complete corresponding source; licence copies dnsmasq-2.90-COPYING.txt and dnsmasq-2.90-COPYING-v3.txt"
+      "source": "https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.xz",
+      "source_archive_sha256": "0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19",
+      "version": "2.93",
+      "note": "static ARM32 DHCP/DNS staged into the recovery access point; the pinned upstream archive is its complete corresponding source; licence copies dnsmasq-2.93-COPYING.txt and dnsmasq-2.93-COPYING-v3.txt"
     },
     {
       "id": "iw",
@@ -147,10 +147,9 @@
     {
       "id": "libsodium",
       "license": "ISC",
-      "source": "https://archive.ubuntu.com/ubuntu/pool/main/libs/libsodium/libsodium_1.0.18.orig.tar.gz",
-      "source_archive_sha256": "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4",
-      "static_archive_sha256": "c087518c6d309233de1762b464f5b7bf5de895bd45a661011ab212713609bb61",
-      "version": "1.0.18"
+      "source": "https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz",
+      "source_archive_sha256": "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349",
+      "version": "1.0.22"
     },
     {
       "id": "bluez-sbc",

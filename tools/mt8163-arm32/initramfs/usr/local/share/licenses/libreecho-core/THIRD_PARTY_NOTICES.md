@@ -23,7 +23,7 @@ recorded in `COMPONENTS.json`, the image manifest, and the release SPDX SBOM.
   the pinned upstream archive and the public
   `tools/mt8163-arm32/busybox/busybox-1.37.0.config`; build metadata records the
   compiler, source/config hashes, and output hash.
-- **musl 1.2.5** — MIT. The release rebuilds the ARM32 dynamic loader from the
+- **musl 1.2.6** — MIT. The release rebuilds the ARM32 dynamic loader from the
   pinned upstream archive; build metadata records the compiler and output hash.
 - **wpa_supplicant 2.10** — BSD-3-Clause. The release rebuilds a static
   WPA2-PSK client with nl80211 preferred and WEXT retained as a fallback, using
@@ -43,20 +43,20 @@ recorded in `COMPONENTS.json`, the image manifest, and the release SPDX SBOM.
   upstream archive contains the exact `regulatory.db` and signature shipped by
   the image; the materializer verifies both output hashes before packaging.
 - **TinyALSA e43025bbf702eb7dd8edd48c1eb50530c60f1de8** — BSD-3-Clause.
-- **libsodium 1.0.18** — ISC, statically linked into the OTA verifier.
+- **libsodium 1.0.22** — ISC, statically linked into the OTA verifier.
 - **BlueZ SBC codec** — LGPL-2.1-or-later. The Bluetooth A2DP-SINK profile
   service in `libreecho-btd` statically links the vendored BlueZ SBC library
   (`sbc`, upstream `b3deb8a5dcfb42d8c10ba1f2f1ac9bd7bf7271cc`). The complete
   corresponding source ships with the LibreEcho UI source offer; the
   LGPL-2.1 text accompanies this bundle. Relinking instructions are in the
   UI `Makefile`.
-- **Mbed TLS 3.6.7** — Apache-2.0 (dual-licensed Apache-2.0 OR
+- **Mbed TLS 3.6.8** — Apache-2.0 (dual-licensed Apache-2.0 OR
   GPL-2.0-or-later; LibreEcho uses the Apache-2.0 option). The release rebuilds
   static ARM32 `libmbedtls`, `libmbedx509`, and `libmbedcrypto` archives from
   the pinned upstream release archive and links them into `libreecho-web` and
   `libreecho-radiod` for HTTPS. The source-archive SHA-256, build requirements,
   and produced archive hashes are recorded in
-  `tools/mt8163-arm32/mbedtls/SOURCE.lock` and `mbedtls-3.6.7-NOTICE.txt`.
+  `tools/mt8163-arm32/mbedtls/SOURCE.lock` and `mbedtls-3.6.8-NOTICE.txt`.
   No dynamic Mbed TLS library is shipped.
 - **libogg 1.3.5 / libopus 1.4 / libopusfile 0.12** — BSD-3-Clause (Xiph.Org).
   The release rebuilds the pinned static, HTTP/TLS-free ARM32 Opus decode stack
@@ -85,14 +85,14 @@ source. The image stages that metadata at
   records the pinned upstream archive
   `https://w1.fi/releases/hostapd-2.10.tar.gz`; the verbatim licence accompanies
   this bundle as `hostapd-2.10-COPYING.txt`.
-- **dnsmasq 2.90** — GPL-2.0-or-3.0. The complete corresponding source for the
+- **dnsmasq 2.93** — GPL-2.0-or-3.0. The complete corresponding source for the
   redistributed `dnsmasq` binary is the pinned upstream archive
-  `https://thekelleys.org.uk/dnsmasq/dnsmasq-2.90.tar.xz`
-  (SHA-256 `8e50309bd837bfec9649a812e066c09b6988b73d749b7d293c06c57d46a109e4`),
+  `https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.xz`
+  (SHA-256 `0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19`),
   as recorded in the `source_offer` block of that SOURCE.lock; the builder
   refuses to build a GPL component without it. The verbatim licences accompany
-  this bundle as `dnsmasq-2.90-COPYING.txt` (GPL-2.0) and
-  `dnsmasq-2.90-COPYING-v3.txt` (GPL-3.0).
+  this bundle as `dnsmasq-2.93-COPYING.txt` (GPL-2.0) and
+  `dnsmasq-2.93-COPYING-v3.txt` (GPL-3.0).
 - **iw 5.19** — ISC. The pinned upstream archive
   `https://mirrors.edge.kernel.org/pub/software/network/iw/iw-5.19.tar.gz`; the
   verbatim licence accompanies this bundle as `iw-5.19-COPYING.txt`.

@@ -513,8 +513,8 @@ class RadarTreeDiffTests(unittest.TestCase):
                'usr/local/sbin/libreecho-recovery-net-down',
                'usr/local/share/licenses/libreecho-core/COMPONENTS.json',
                'usr/local/share/licenses/libreecho-core/THIRD_PARTY_NOTICES.md',
-               'usr/local/share/licenses/libreecho-core/dnsmasq-2.90-COPYING.txt',
-               'usr/local/share/licenses/libreecho-core/dnsmasq-2.90-COPYING-v3.txt',
+               'usr/local/share/licenses/libreecho-core/dnsmasq-2.93-COPYING.txt',
+               'usr/local/share/licenses/libreecho-core/dnsmasq-2.93-COPYING-v3.txt',
                'usr/local/share/licenses/libreecho-core/hostapd-2.10-COPYING.txt',
                'usr/local/share/licenses/libreecho-core/iw-5.19-COPYING.txt',
                'usr/local/share/licenses/libreecho-core/opus-1.4-COPYING.txt',
@@ -524,6 +524,15 @@ class RadarTreeDiffTests(unittest.TestCase):
                # tree's notice is replaced by the new version's.
                'usr/local/share/licenses/libreecho-core/mbedtls-3.6.4-NOTICE.txt',
                'usr/local/share/licenses/libreecho-core/mbedtls-3.6.7-NOTICE.txt',
+               # Fork security bumps (2026-12-02): Mbed TLS 3.6.7 -> 3.6.8 and
+               # libsodium 1.0.18 -> 1.0.22 rename their notice/licence copies.
+               'usr/local/share/licenses/libreecho-core/mbedtls-3.6.8-NOTICE.txt',
+               'usr/local/share/licenses/libreecho-core/libsodium-1.0.18-LICENSE.txt',
+               'usr/local/share/licenses/libreecho-core/libsodium-1.0.22-LICENSE.txt',
+               # Fork security bump (2026-12-02): musl 1.2.5 -> 1.2.6 renames
+               # the loader's licence copy (upstream COPYRIGHT text changed too).
+               'usr/local/share/licenses/libreecho-core/musl-1.2.5-COPYRIGHT.txt',
+               'usr/local/share/licenses/libreecho-core/musl-1.2.6-COPYRIGHT.txt',
                # Persistent local services supervisor (#170), new in the core initramfs.
                'usr/local/sbin/libreecho-local'}
     # Separately reviewed ESPHome satellite change (Platform #212), pinned to

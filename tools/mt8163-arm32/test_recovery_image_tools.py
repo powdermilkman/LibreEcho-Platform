@@ -770,7 +770,7 @@ class SourceTests(unittest.TestCase):
         for required in (
             "GPL-2.0-only.txt", "Apache-2.0.txt", "wpa_supplicant-BSD.txt",
             "wireless-tools-copyright", "wireless-regdb-copyright",
-            "musl-1.2.5-COPYRIGHT.txt", "libsodium-1.0.18-LICENSE.txt",
+            "musl-1.2.6-COPYRIGHT.txt", "libsodium-1.0.22-LICENSE.txt",
         ):
             self.assertTrue((core / required).is_file(), required)
 
@@ -781,7 +781,7 @@ class SourceTests(unittest.TestCase):
                 "build_busybox.sh",
             ),
             "musl": (
-                "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+                "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
                 "build_musl.sh",
             ),
             "wpa-supplicant": (
@@ -1679,10 +1679,10 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(sodium_builder.is_file())
         self.assertTrue(os.access(sodium_builder, os.X_OK))
         sodium_lock = json.loads((TOOLS_DIR / "ota/SOURCE.lock").read_text())
-        self.assertEqual(sodium_lock["version"], "1.0.18")
+        self.assertEqual(sodium_lock["version"], "1.0.22")
         self.assertEqual(
             sodium_lock["source_sha256"],
-            "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4",
+            "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349",
         )
         pipeline_build = pipeline_text("build.sh")
         pipeline_status = pipeline_text("status.sh")
@@ -1708,7 +1708,11 @@ class SourceTests(unittest.TestCase):
         localoptions = (TOOLS_DIR / "ssh/localoptions.h").read_text()
         patch_source = (TOOLS_DIR / "ssh/patches/0002-webui-users-password-auth.patch").read_text()
         self.assertIn('PROGRAMS="dropbear dropbearkey scp"', dropbear_builder.read_text())
-        self.assertIn("dbutil.o", patch_source)
+        # Dropbear 2026.93 dropped scp's link to the ascii_* helpers; our patch
+        # used to add dbutil.o. 2026.94 fixes it upstream (dbctype.o), so the
+        # pin must stay at or above 2026.94 and the patch must not re-add it.
+        self.assertIn("dropbear-2026.94.tar.bz2", dropbear_builder.read_text())
+        self.assertNotIn("_SCPOBJS", patch_source)
         self.assertIn("scp_sha256", dropbear_builder.read_text())
         self.assertIn('"usr/bin/scp"', image_builder)
         self.assertIn('"usr/bin/scp"', image_verifier)
@@ -5119,7 +5123,7 @@ class UiTlsPackagingTests(unittest.TestCase):
     def test_mbedtls_dependency_is_pinned_and_provenanced(self) -> None:
         lock = json.loads((TOOLS_DIR / "mbedtls/SOURCE.lock").read_text())
         self.assertEqual(lock["name"], "mbedtls")
-        self.assertEqual(lock["version"], "3.6.7")
+        self.assertEqual(lock["version"], "3.6.8")
         self.assertEqual(lock["license"], "Apache-2.0")
         self.assertRegex(lock["source_sha256"], r"^[0-9a-f]{64}$")
         self.assertTrue(
@@ -5258,7 +5262,7 @@ class UiTlsPackagingTests(unittest.TestCase):
             for header in ("ssl.h", "x509_crt.h", "pk.h", "entropy.h"):
                 (prefix / "include/mbedtls" / header).write_text("/* stub */\n")
             (prefix / "include/mbedtls/build_info.h").write_text(
-                '#define MBEDTLS_VERSION_STRING         "3.6.7"\n'
+                '#define MBEDTLS_VERSION_STRING         "3.6.8"\n'
             )
             for archive in ("libmbedcrypto.a", "libmbedx509.a", "libmbedtls.a"):
                 (prefix / "lib" / archive).write_text("not an archive\n")
@@ -5306,7 +5310,7 @@ class UiTlsPackagingTests(unittest.TestCase):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             self.assertEqual(accepted.returncode, 0, accepted.stderr)
-            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.7", accepted.stdout)
+            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.8", accepted.stdout)
 
             for name, payload in consumers.items():
                 binary = tmp / f"libreecho-{name}"
@@ -5711,7 +5715,7 @@ class UiTlsPackagingTests(unittest.TestCase):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             self.assertEqual(prefix_ok.returncode, 0, prefix_ok.stderr)
-            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.7", prefix_ok.stdout)
+            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.8", prefix_ok.stdout)
             # A valid prefix must get past every TLS guard: the build then stops
             # on the stand-in UI checkout, not on a TLS refusal.
             reached = self.run_ui_bundle(tmp, str(valid))
@@ -5781,7 +5785,7 @@ class UiTlsPackagingTests(unittest.TestCase):
                 }
                 : > "$objs/leak.o"
                 if [ "${LE_TEST_ARCHIVE_LEAK:-0}" = 1 ]; then
-                  printf -- '-ffile-prefix-map=%s=/usr/src/mbedtls-3.6.7\\n' "$work" \\
+                  printf -- '-ffile-prefix-map=%s=/usr/src/mbedtls-3.6.8\\n' "$work" \\
                     >> "$objs/leak.o"
                   printf '%s\\n' "$work" > "$LE_TEST_FIXTURE_DIR/leaked-build-path.txt"
                 fi

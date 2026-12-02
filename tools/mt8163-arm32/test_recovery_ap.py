@@ -1475,15 +1475,15 @@ RECOVERY_AP_LICENSES = {
 }
 RECOVERY_AP_IMAGE_LICENSES = {
     "hostapd": ["hostapd-2.10-COPYING.txt"],
-    "dnsmasq": ["dnsmasq-2.90-COPYING.txt", "dnsmasq-2.90-COPYING-v3.txt"],
+    "dnsmasq": ["dnsmasq-2.93-COPYING.txt", "dnsmasq-2.93-COPYING-v3.txt"],
     "iw": ["iw-5.19-COPYING.txt"],
 }
 RECOVERY_AP_LICENSE_COPY_SHA256 = {
     "hostapd-2.10-COPYING.txt":
         "a87ac4e333d0f120408a9d814e40c3672cd27f365af89b4f2f6631f7a9338953",
-    "dnsmasq-2.90-COPYING.txt":
+    "dnsmasq-2.93-COPYING.txt":
         "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
-    "dnsmasq-2.90-COPYING-v3.txt":
+    "dnsmasq-2.93-COPYING-v3.txt":
         "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
     "iw-5.19-COPYING.txt":
         "5932fb70481e128940168a5fdf133e6454293c0865c7e757874b235cb6daa2af",
@@ -2161,7 +2161,7 @@ class LicenseCatalogTests(unittest.TestCase):
             ("hostapd", "BSD-3-Clause",
              "206e7c799b678572c2e3d12030238784bc4a9f82323b0156b4c9466f1498915d"),
             ("dnsmasq", "GPL-2.0-or-3.0",
-             "8e50309bd837bfec9649a812e066c09b6988b73d749b7d293c06c57d46a109e4"),
+             "0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19"),
             ("iw", "ISC",
              "2a44676d28a87bbc232903d5d573e7618e4fae0cea3a1aff067a26fa66652b75"),
         ):
@@ -2172,10 +2172,10 @@ class LicenseCatalogTests(unittest.TestCase):
                 self.assertTrue(by_id[name]["source"].startswith("https://"))
 
     def test_notices_document_the_recovery_ap_and_its_source_offer(self) -> None:
-        for token in ("Recovery access point", "hostapd 2.10", "dnsmasq 2.90", "iw 5.19"):
+        for token in ("Recovery access point", "hostapd 2.10", "dnsmasq 2.93", "iw 5.19"):
             with self.subTest(token=token):
                 self.assertIn(token, self.notices)
-        self.assertIn("https://thekelleys.org.uk/dnsmasq/dnsmasq-2.90.tar.xz", self.notices)
+        self.assertIn("https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.xz", self.notices)
 
     def test_every_named_on_image_licence_copy_ships_verbatim(self) -> None:
         for name, digest in RECOVERY_AP_LICENSE_COPY_SHA256.items():
