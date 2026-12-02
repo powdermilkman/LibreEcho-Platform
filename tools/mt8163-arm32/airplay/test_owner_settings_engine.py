@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Owner equaliser and boost applied live through the real engine (audio_engine.c compiled in).
 
-The driver publishes <root>/tone.conf and <root>/boost.conf the way audiod
+The driver publishes <root>/tone.conf, <root>/boost.conf and <root>/room.conf
+the way audiod
 does (temp file + rename, removal for flat) and drives the engine's own
 apply_owner_settings(), poll_owner_settings() and render_period(), on the
 Radar-Puffin and the Echo Dot (biscuit) chains:
 
-- playback start reads both files once and applies them at once;
+- playback start reads each file once and applies them at once;
 - while playing the files are only stat'ed every OWNER_SETTINGS_POLL_PERIODS
   periods (about 0.5 s), and an unchanged file is never re-read;
 - a changed file is re-read on the next poll, alone, and crossfaded in; a
@@ -92,11 +93,14 @@ static void poll_mechanics(int dot)
     biscuit_chain = dot ? &biscuit_storage : NULL;
     put("tone.conf", "schema=2\nbass_db=6\nlow_mid_db=0\nhigh_mid_db=0\ntreble_db=0\n");
     put("boost.conf", "schema=1\nboost_db=3\n");
+    put("room.conf", "schema=1\nfilters=1\npeq1=63,5,-6\n");
     speaker_dsp_init(&dsp, 70);
     if (dot) { biscuit_dsp_init(biscuit_chain, 70); biscuit_dsp_configure(biscuit_chain, 0.0f); }
     owner_settings.reads = 0;
     apply_owner_settings(root, &dsp);
-    CHECK(owner_settings.reads == 2, "playback start reads each file once (reads=%lu)", owner_settings.reads);
+    CHECK(owner_settings.reads == 3, "playback start reads each file once (reads=%lu)", owner_settings.reads);
+    CHECK(dsp.room.on == 1 && dsp.room.fade == 0 && (!dot || biscuit_chain->room.on == 1),
+          "room.conf applied at once at playback start");
     CHECK(dsp.owner.on == 1u && dsp.owner.fade == 0 && dsp.boost_gain == speaker_boost_gain(3.0f),
           "playback start applies the settings at once, no fade");
     if (dot)

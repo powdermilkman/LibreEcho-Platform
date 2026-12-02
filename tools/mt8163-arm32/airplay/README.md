@@ -180,6 +180,24 @@ run side by side) and a new boost is ramped over one period, so it does not
 click (`test_owner_settings_engine.py`, `test_speaker_dsp.sh`,
 `test_biscuit_speaker_dsp.sh`).
 
+The room equaliser (`speaker_room.h`) runs right after the owner equaliser on
+both chains, also before the protection. It is up to eight peaking filters
+measured for the room (LibreEcho-UI's room calibration page fits them from a
+phone recording), published by audiod as `room.conf`, read and crossfaded
+exactly like `tone.conf`:
+
+```text
+schema=1
+filters=<0..8>
+peq1=<fc Hz>,<Q>,<gain dB>    fc 20..20000, Q 0.3..16, gain -15..+6
+...
+```
+
+Every key exactly once, `peq1..peqN` for exactly N = `filters`; any error
+rejects the whole file as no correction. The filters run in double precision
+because room modes are narrow and low. No file, or `filters=0`, is the stock
+chain sample for sample (`test_speaker_room.sh`).
+
 This two-channel container is mandatory even though programme semantics remain
 mono. The superseded one-channel `MonoRight` / `DACSETUP=0x24` transport made
 the woofer play while the tweeter carried noise or silence. LO/LOL/LOR are a
