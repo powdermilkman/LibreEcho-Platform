@@ -198,6 +198,13 @@ rejects the whole file as no correction. The filters run in double precision
 because room modes are narrow and low. No file, or `filters=0`, is the stock
 chain sample for sample (`test_speaker_room.sh`).
 
+The speaker correction (`speaker_correction.h`) is the same filter form, run
+before the owner equaliser: a fixed EQ for the speaker itself, measured once
+per model with a measurement microphone. Both tables are empty until the dev
+Echo is measured, which is the stock chain. For tuning on a dev unit, a
+`speaker.conf` in the runtime root (room.conf format) replaces the tables and
+is crossfaded in when it changes; bake the result into the header when done.
+
 This two-channel container is mandatory even though programme semantics remain
 mono. The superseded one-channel `MonoRight` / `DACSETUP=0x24` transport made
 the woofer play while the tweeter carried noise or silence. LO/LOL/LOR are a

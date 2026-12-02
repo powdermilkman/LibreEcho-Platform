@@ -42,6 +42,7 @@
 #include "speaker_tone.h"
 #include "speaker_boost.h"
 #include "speaker_room.h"
+#include "speaker_correction.h"
 #include "music_avl.h"
 
 #define DEFAULT_ROOT "/run/libreecho-audio"
@@ -55,6 +56,7 @@
 #define TONE_SETTINGS_FILE "tone.conf"
 #define BOOST_SETTINGS_FILE "boost.conf"
 #define ROOM_SETTINGS_FILE "room.conf"
+#define SPEAKER_SETTINGS_FILE "speaker.conf"
 #define IMAGE_TARGET_FILE "/etc/libreecho/target"
 /* airplayd chroots the engine into the feature root, which does not carry
  * the image identity; the host /proc is mounted there, so PID 1's root is. */
@@ -2393,7 +2395,7 @@ struct owner_file_key {
 
 static struct {
 	unsigned int periods;
-	struct owner_file_key tone, boost, room;
+	struct owner_file_key tone, boost, room, speaker;
 	unsigned long reads;
 } owner_settings;
 
@@ -2499,6 +2501,43 @@ static void load_owner_room(const char *root, struct speaker_room *out)
 	}
 }
 
+/*
+ * Speaker correction: <root>/speaker.conf (room.conf format) when present,
+ * for tuning on a dev unit; otherwise the built-in table for each chain
+ * (speaker_correction.h).  A rejected file falls back to the tables.
+ * Returns 1 when the file applies (to both chains), 0 for the tables.
+ */
+static int load_speaker_file(const char *root, struct speaker_room *out)
+{
+	char path[256], text[512];
+	int n, rc;
+
+	speaker_room_none(out);
+	n = snprintf(path, sizeof(path), "%s/%s", root, SPEAKER_SETTINGS_FILE);
+	if (n < 0 || n >= (int)sizeof(path))
+		return 0;
+	++owner_settings.reads;
+	rc = read_small_file(path, text, sizeof(text));
+	if (rc < 0)
+		return 0;
+	if (rc == 0 || !speaker_room_parse(text, out)) {
+		fprintf(stderr, "audio-engine: speaker correction file rejected; using built-in\n");
+		return 0;
+	}
+	return 1;
+}
+
+static void load_speaker_correction(const char *root, struct speaker_room *radar,
+				    struct speaker_room *biscuit)
+{
+	if (load_speaker_file(root, radar)) {
+		*biscuit = *radar;
+		return;
+	}
+	speaker_correction_builtin(0, radar);
+	speaker_correction_builtin(1, biscuit);
+}
+
 static void log_owner_room(const struct speaker_room *r, const char *when)
 {
 	int i;
@@ -2533,6 +2572,17 @@ static void apply_owner_settings(const char *root, struct speaker_dsp *speaker)
 	load_owner_boost(root, &boost_db);
 	load_owner_room(root, &room);
 	speaker_dsp_set_room(speaker, &room);
+	{
+		struct speaker_room radar, dot;
+
+		owner_file_key_get(root, SPEAKER_SETTINGS_FILE, &owner_settings.speaker);
+		load_speaker_correction(root, &radar, &dot);
+		speaker_dsp_set_speaker(speaker, &radar);
+		if (biscuit_chain)
+			biscuit_dsp_set_speaker(biscuit_chain, &dot);
+		if ((biscuit_chain ? dot : radar).count)
+			log_owner_room(biscuit_chain ? &dot : &radar, " (speaker correction)");
+	}
 	if (biscuit_chain)
 		biscuit_dsp_set_room(biscuit_chain, &room);
 	if (room.count)
@@ -2603,6 +2653,18 @@ static int poll_owner_settings(const char *root, struct speaker_dsp *speaker)
 		if (biscuit_chain)
 			biscuit_dsp_fade_room(biscuit_chain, &room);
 		log_owner_room(&room, " changed:");
+		reread = 1;
+	}
+	owner_file_key_get(root, SPEAKER_SETTINGS_FILE, &key);
+	if (!owner_file_key_same(&key, &owner_settings.speaker)) {
+		struct speaker_room radar, dot;
+
+		owner_settings.speaker = key;
+		load_speaker_correction(root, &radar, &dot);
+		speaker_dsp_fade_speaker(speaker, &radar);
+		if (biscuit_chain)
+			biscuit_dsp_fade_speaker(biscuit_chain, &dot);
+		log_owner_room(biscuit_chain ? &dot : &radar, " (speaker correction) changed:");
 		reread = 1;
 	}
 	return reread;
