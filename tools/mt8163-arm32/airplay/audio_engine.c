@@ -41,6 +41,7 @@
 #include "biscuit_speaker_dsp.h"
 #include "speaker_tone.h"
 #include "speaker_boost.h"
+#include "speaker_room.h"
 #include "music_avl.h"
 
 #define DEFAULT_ROOT "/run/libreecho-audio"
@@ -53,6 +54,7 @@
 #define MASTER_VOLUME_FILE "master.volume"
 #define TONE_SETTINGS_FILE "tone.conf"
 #define BOOST_SETTINGS_FILE "boost.conf"
+#define ROOM_SETTINGS_FILE "room.conf"
 #define IMAGE_TARGET_FILE "/etc/libreecho/target"
 /* airplayd chroots the engine into the feature root, which does not carry
  * the image identity; the host /proc is mounted there, so PID 1's root is. */
@@ -2290,7 +2292,7 @@ struct owner_file_key {
 
 static struct {
 	unsigned int periods;
-	struct owner_file_key tone, boost;
+	struct owner_file_key tone, boost, room;
 	unsigned long reads;
 } owner_settings;
 
@@ -2373,6 +2375,40 @@ static void load_owner_boost(const char *root, float *out_db)
 	}
 }
 
+/*
+ * Room equaliser from <root>/room.conf (speaker_room.h).  A missing or
+ * rejected file is no correction, which is the stock sound.
+ */
+static void load_owner_room(const char *root, struct speaker_room *out)
+{
+	char path[256], text[512];
+	int n, rc;
+
+	speaker_room_none(out);
+	n = snprintf(path, sizeof(path), "%s/%s", root, ROOM_SETTINGS_FILE);
+	if (n < 0 || n >= (int)sizeof(path))
+		return;
+	++owner_settings.reads;
+	rc = read_small_file(path, text, sizeof(text));
+	if (rc < 0)
+		return;
+	if (rc == 0 || !speaker_room_parse(text, out)) {
+		fprintf(stderr, "audio-engine: room settings rejected; using none\n");
+		speaker_room_none(out);
+	}
+}
+
+static void log_owner_room(const struct speaker_room *r, const char *when)
+{
+	int i;
+
+	fprintf(stderr, "audio-engine: room eq%s %d filter(s)", when, r->count);
+	for (i = 0; i < r->count; ++i)
+		fprintf(stderr, " %.1fHz/Q%.2f/%+.1fdB", (double)r->f[i].fc_hz,
+			(double)r->f[i].q, (double)r->f[i].gain_db);
+	fprintf(stderr, "\n");
+}
+
 static void log_owner_tone(const struct speaker_tone *t, const char *when)
 {
 	fprintf(stderr, "audio-engine: owner tone%s bass %+.1f low-mid %+.1f "
@@ -2384,14 +2420,22 @@ static void log_owner_tone(const struct speaker_tone *t, const char *when)
 static void apply_owner_settings(const char *root, struct speaker_dsp *speaker)
 {
 	struct speaker_tone tone;
+	struct speaker_room room;
 	float boost_db;
 
 	/* Stat before reading: a write racing the read is seen by the next poll. */
 	owner_file_key_get(root, TONE_SETTINGS_FILE, &owner_settings.tone);
 	owner_file_key_get(root, BOOST_SETTINGS_FILE, &owner_settings.boost);
+	owner_file_key_get(root, ROOM_SETTINGS_FILE, &owner_settings.room);
 	owner_settings.periods = 0;
 	load_owner_tone(root, &tone);
 	load_owner_boost(root, &boost_db);
+	load_owner_room(root, &room);
+	speaker_dsp_set_room(speaker, &room);
+	if (biscuit_chain)
+		biscuit_dsp_set_room(biscuit_chain, &room);
+	if (room.count)
+		log_owner_room(&room, "");
 	speaker_dsp_set_tone(speaker, tone.bass_db, tone.low_mid_db,
 			     tone.high_mid_db, tone.treble_db);
 	speaker_dsp_set_boost(speaker, boost_db);
@@ -2446,6 +2490,18 @@ static int poll_owner_settings(const char *root, struct speaker_dsp *speaker)
 			biscuit_dsp_fade_boost(biscuit_chain, boost_db);
 		fprintf(stderr, "audio-engine: owner boost changed: %+.1f dB\n",
 			(double)boost_db);
+		reread = 1;
+	}
+	owner_file_key_get(root, ROOM_SETTINGS_FILE, &key);
+	if (!owner_file_key_same(&key, &owner_settings.room)) {
+		struct speaker_room room;
+
+		owner_settings.room = key;
+		load_owner_room(root, &room);
+		speaker_dsp_fade_room(speaker, &room);
+		if (biscuit_chain)
+			biscuit_dsp_fade_room(biscuit_chain, &room);
+		log_owner_room(&room, " changed:");
 		reread = 1;
 	}
 	return reread;
