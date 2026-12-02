@@ -79,7 +79,7 @@ class BootHttpsTransportTests(unittest.TestCase):
         self.input_manifest.write_text(json.dumps(self.document))
         self.manifest = {}
         self.qemu = self.root / 'qemu-arm'
-        self.qemu.write_text('#!/bin/sh\nprintf "curl 8.21.0 (arm) libcurl/8.21.0 OpenSSL/3.0.13\\nProtocols: http https\\nFeatures: SSL\\n"\n')
+        self.qemu.write_text('#!/bin/sh\nprintf "curl 8.23.0 (arm) libcurl/8.23.0 OpenSSL/3.0.13\\nProtocols: http https\\nFeatures: SSL\\n"\n')
         self.qemu.chmod(0o755)
         # Synthetic ABI fixtures use a capability-probe shim, not ARM runtime
         # evidence. The supplied-artifact test below executes real qemu/curl.
@@ -207,7 +207,7 @@ class BootHttpsTransportTests(unittest.TestCase):
             self.assertIn('https', result.stdout)
 
     def test_packager_rejects_client_without_https_tls_capability(self):
-        self.qemu.write_text('#!/bin/sh\nprintf "curl 8.21.0 libcurl/8.21.0\\nProtocols: http\\nFeatures: Largefile\\n"\n')
+        self.qemu.write_text('#!/bin/sh\nprintf "curl 8.23.0 libcurl/8.23.0\\nProtocols: http\\nFeatures: Largefile\\n"\n')
         with self.assertRaisesRegex(SystemExit, 'HTTPS.*capabilit'):
             self.package()
 

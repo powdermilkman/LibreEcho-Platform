@@ -1,7 +1,7 @@
 {
   "name": "libsodium",
-  "version": "1.0.18",
+  "version": "1.0.22",
   "license": "ISC",
-  "source_url": "https://archive.ubuntu.com/ubuntu/pool/main/libs/libsodium/libsodium_1.0.18.orig.tar.gz",
-  "source_sha256": "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4"
+  "source_url": "https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz",
+  "source_sha256": "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349"
 }

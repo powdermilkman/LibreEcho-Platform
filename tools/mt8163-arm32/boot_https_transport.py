@@ -11,7 +11,7 @@ from pathlib import Path
 
 SCHEMA = "libreecho-boot-https-transport/v1"
 CA_SHA256 = "c0c940a0e30d859783f7f130868d8082e79936ff0b41a0b1098ac7f98909263b"
-CURL_SOURCE_SHA256 = "aa1b66a70eace83dc624508745646c08ae561de512ab403adffb93ac87fc72e6"
+CURL_SOURCE_SHA256 = "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"
 MEMBERS = {
     "usr/bin/curl": "usr/local/libexec/libreecho-curl",
     "etc/ssl/certs/ca-certificates.crt": "usr/local/share/libreecho/cacert.pem",
@@ -75,13 +75,13 @@ def stage_transport(stage: Path, payload: Path, payload_hash: str,
     except (OSError, subprocess.SubprocessError) as exc:
         raise SystemExit("ERROR: boot HTTPS client capability probe failed") from exc
     lines = probe.stdout.splitlines()
-    if (not lines or not lines[0].startswith("curl 8.21.0 ") or
-            "libcurl/8.21.0" not in lines[0] or "OpenSSL/3.0.13" not in lines[0] or
+    if (not lines or not lines[0].startswith("curl 8.23.0 ") or
+            "libcurl/8.23.0" not in lines[0] or "OpenSSL/3.0.13" not in lines[0] or
             "Protocols: http https" not in lines or
             not any(line.startswith("Features:") and "SSL" in line.split()[1:] for line in lines)):
         raise SystemExit("ERROR: boot HTTPS client lacks reviewed HTTPS/TLS capabilities")
     return dict(schema=SCHEMA, payload_dependency=False, userdata_dependency=False,
-                capabilities=dict(curl="8.21.0", tls="OpenSSL/3.0.13", protocols=["http", "https"]),
+                capabilities=dict(curl="8.23.0", tls="OpenSSL/3.0.13", protocols=["http", "https"]),
                 client="/usr/bin/curl", ca="/etc/ssl/certs/ca-certificates.crt",
                 curl_source_sha256=CURL_SOURCE_SHA256, source_payload_sha256=payload_hash,
                 source_manifest_sha256=payload_manifest_hash, files=staged)

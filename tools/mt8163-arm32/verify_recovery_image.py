@@ -1229,7 +1229,7 @@ def validate_boot_https_transport(entries: dict[str, Entry], manifest: dict[str,
             record.get("userdata_dependency") is not False or
             record.get("client") != "/usr/bin/curl" or
             record.get("ca") != "/etc/ssl/certs/ca-certificates.crt" or
-            record.get("curl_source_sha256") != "aa1b66a70eace83dc624508745646c08ae561de512ab403adffb93ac87fc72e6"):
+            record.get("curl_source_sha256") != "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5"):
         fail("mandatory boot HTTPS transport manifest is missing or invalid")
     assert isinstance(record, dict)
     if (expected_payload_sha256 is None or
@@ -1238,7 +1238,7 @@ def validate_boot_https_transport(entries: dict[str, Entry], manifest: dict[str,
             not re.fullmatch(r"[0-9a-f]{64}", str(record.get("source_manifest_sha256", "")))):
         fail("boot HTTPS transport source identity is not trusted")
     if record.get("capabilities") != {
-            "curl": "8.21.0", "tls": "OpenSSL/3.0.13", "protocols": ["http", "https"]}:
+            "curl": "8.23.0", "tls": "OpenSSL/3.0.13", "protocols": ["http", "https"]}:
         fail("boot HTTPS client capability record is missing or invalid")
     files = record.get("files")
     if not isinstance(files, dict) or set(files) != set(sources):

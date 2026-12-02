@@ -28,7 +28,7 @@ actual=$(sha256sum "$ARCHIVE" | awk '{print $1}')
 [[ "$actual" == "$expected" ]] || { printf 'ERROR: libsodium source hash mismatch\n' >&2; exit 1; }
 mkdir -p "$OUTPUT"; OUTPUT=$(cd -- "$OUTPUT" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/libreecho-libsodium-build.XXXXXX"); trap 'rm -rf "$work"' EXIT
-src="$work/libsodium-1.0.18"; mkdir -p "$src"; tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE" -C "$work"
+src="$work/libsodium-1.0.22"; mkdir -p "$src"; tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE" -C "$work"
 [[ -x "$src/autogen.sh" && -f "$src/configure.ac" && -f "$src/LICENSE" ]] || { printf 'ERROR: malformed libsodium source\n' >&2; exit 1; }
 for host_tool in autoreconf automake libtoolize; do
   command -v "$host_tool" >/dev/null 2>&1 || { printf 'ERROR: missing host build tool: %s\n' "$host_tool" >&2; exit 1; }
@@ -45,7 +45,7 @@ pathlib.Path(out).chmod(0o755)
 PY
 done
 export SOURCE_DATE_EPOCH=0 LC_ALL=C TZ=UTC
-canonical=/usr/src/libsodium-1.0.18
+canonical=/usr/src/libsodium-1.0.22
 cflags="-Os -ffile-prefix-map=$work=$canonical -fdebug-prefix-map=$work=$canonical -fmacro-prefix-map=$work=$canonical"
 cd "$src"
 DO_NOT_UPDATE_CONFIG_SCRIPTS=1 ./autogen.sh >/dev/null
@@ -67,9 +67,9 @@ out, sha, size, license_sha = sys.argv[1:]
 pathlib.Path(out).write_text(json.dumps({
  "binary_sha256": sha, "binary_size": int(size), "license": "ISC",
  "license_file": "LICENSE", "license_sha256": license_sha,
- "source_sha256": "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4",
- "source_url": "https://archive.ubuntu.com/ubuntu/pool/main/libs/libsodium/libsodium_1.0.18.orig.tar.gz",
- "static": True, "version": "1.0.18"
+ "source_sha256": "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349",
+ "source_url": "https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz",
+ "static": True, "version": "1.0.22"
 }, indent=2, sort_keys=True) + "\n")
 PY
 printf 'libsodium_sha256=%s\n' "$sha"
