@@ -4341,7 +4341,7 @@ start_feature_service_if_enabled
 
     def test_ota_source_uses_product_release_repository(self) -> None:
         expected = (
-            "https://dl.libreecho.org/latest/download/"
+            "https://github.com/powdermilkman/LibreEcho/releases/latest/download/"
             "libreecho-radar-puffin-dev.ota.tar"
         )
         source = (TOOLS_DIR / "initramfs/ota-source.conf").read_text()
@@ -4355,24 +4355,24 @@ start_feature_service_if_enabled
         self.assertIn('f"libreecho-radar-puffin-{expected_update_channel}.ota.tar"', verifier)
         fetcher = (TOOLS_DIR / "initramfs/libreecho-update-fetch").read_text()
         self.assertIn(expected, source)
-        self.assertIn("RELEASE_MIRROR=https://dl.libreecho.org\n", fetcher)
+        # This fork publishes its own signed releases and has no mirror; the
+        # upstream domain and repository serve builds its key rejects.
+        self.assertIn("RELEASE_MIRROR=\n", fetcher)
         self.assertIn(
-            "RELEASE_GITHUB=https://github.com/aslater3/LibreEcho/releases\n", fetcher,
+            "RELEASE_GITHUB=https://github.com/powdermilkman/LibreEcho/releases\n", fetcher,
         )
+        self.assertNotIn("dl.libreecho.org", source + fetcher)
+        self.assertNotIn("aslater3", source + fetcher)
         self.assertIn(
             'url="$RELEASE_BASE/latest/download/libreecho-$TARGET_SLUG-$channel.ota.tar"',
             fetcher,
         )
         self.assertNotIn("LibreEcho-Platform/releases", source + fetcher)
-        # The fallback names the repository releases are published from today.
-        # It used to name the planned organisation home, which 404s until the
-        # repository moves (#259). GitHub redirects release URLs after a
-        # transfer, so this keeps working then, and the generation tool also
-        # accepts the organisation URL so a later fetcher can switch to it.
+        # Feature assets come only from the fork's releases as well.
         generation = (TOOLS_DIR / "initramfs/libreecho-generation").read_text()
-        self.assertNotIn("github.com/LibreEcho/LibreEcho/releases\n", fetcher)
-        self.assertIn("https://github.com/aslater3/LibreEcho/releases|"
-                      "https://github.com/LibreEcho/LibreEcho/releases)", generation)
+        self.assertIn("    https://github.com/powdermilkman/LibreEcho/releases)\n", generation)
+        self.assertNotIn("aslater3", generation)
+        self.assertNotIn("dl.libreecho.org", generation)
 
     def test_ota_channel_persistence_selection_and_cleanup_contract(self) -> None:
         fetcher = (TOOLS_DIR / "initramfs/libreecho-update-fetch").read_text()

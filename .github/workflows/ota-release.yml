@@ -35,7 +35,7 @@ jobs:
       - name: Check out pinned companion UI sleep generator
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          repository: aslater3/LibreEcho-UI
+          repository: powdermilkman/LibreEcho-UI
           ref: 17604803f4682826f3fdb6f0af0c52bb064dd853
           path: .test-ui
           persist-credentials: false
