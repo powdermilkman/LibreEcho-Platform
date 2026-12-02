@@ -253,6 +253,9 @@ int main(void)
             master_gain = 32768;
             puffin_dynamics_init(&dynamics);
             speaker_dsp_init(&speaker, 60);
+            /* Each bus is rendered as if alone from the start: no duck fade
+             * left over from the alarm or system bus rendered before it. */
+            media_duck_state_q23 = DUCK_UNITY_Q23;
             render_period(sources, NULL, 0, output, &dynamics, &speaker, 32768, &master_gain);
             if (bus == 0)
                 memcpy(reference, output, sizeof(reference));
