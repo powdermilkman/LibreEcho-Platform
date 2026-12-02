@@ -3377,7 +3377,7 @@ ota_health_confirm_worker()
     # target does exist.
     # The device is the user's: they may disable, replace or break optional
     # services.  A slot is confirmed on the recovery plane alone (userdata,
-    # adb transport, management UI).  The full service graph and the
+    # adb transport, management UI, and for an OTA the Wi-Fi radio).  The full service graph and the
     # startup-ready marker are reported but are no longer reasons to roll an
     # update back; set HEALTH_STRICT_SERVICES=1 to restore the strict gate.
     if ! startup_ready_marker_valid && [ "${HEALTH_STRICT_SERVICES:-0}" = 1 ]; then
@@ -3406,6 +3406,13 @@ ota_health_confirm_worker()
                 probe_ok=0
             elif ! /etc/init.d/libreecho-web.init status >/dev/null 2>&1; then
                 last_check=web-status
+                probe_ok=0
+            elif [ "$CONFIRM_MODE" = ota ] && [ ! -e /sys/class/net/wlan0 ]; then
+                # The Wi-Fi radio is part of the recovery plane: without USB it
+                # is the only way to reach the device, and the setup hotspot
+                # needs it too. An update whose Wi-Fi driver never registers
+                # wlan0 is not confirmed, so the previous slot comes back.
+                last_check=wifi-radio
                 probe_ok=0
             elif ota_health_services_ready; then
                 last_check=none

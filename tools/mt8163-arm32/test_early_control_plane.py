@@ -109,6 +109,16 @@ class EarlyControlPlaneContracts(unittest.TestCase):
         self.assertIn("last_check=adb-tcp-ready", self.init)
         self.assertIn("last_check=ffs-ready", self.init)
 
+    def test_ota_health_requires_the_wifi_radio(self) -> None:
+        """An OTA slot whose Wi-Fi driver never registers wlan0 is not confirmed."""
+        start = self.init.index('elif [ "$CONFIRM_MODE" = ota ] && [ ! -e /sys/class/net/wlan0 ]; then')
+        body = self.init[start : self.init.index("elif ota_health_services_ready", start)]
+        self.assertIn("last_check=wifi-radio", body)
+        self.assertIn("probe_ok=0", body)
+        # It sits in the probe chain after the management UI and before the
+        # optional service graph, so it is a hard gate, not "services-degraded".
+        self.assertLess(self.init.index("last_check=web-status"), start)
+
     def test_adb_listener_check_requires_listen_state_and_local_port(self) -> None:
         """A connection to 5555, or a client socket, is not a listener."""
         start = self.init.index("adb_listening()")
