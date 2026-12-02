@@ -7,7 +7,7 @@ OUTPUT="${3:?usage: build_curl.sh <curl-source.tar.xz> <armhf-sysroot> <output> 
 LICENSE_OUTPUT="${4:?usage: build_curl.sh <curl-source.tar.xz> <armhf-sysroot> <output> <license-output>}"
 CROSS="${LIBREECHO_ASSISTANT_CROSS:-/usr/bin/arm-linux-gnueabihf-}"
 JOBS="${JOBS:-$(nproc)}"
-SOURCE_SHA256=aa1b66a70eace83dc624508745646c08ae561de512ab403adffb93ac87fc72e6
+SOURCE_SHA256=8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5
 RELINK_OUTPUT="${LIBREECHO_ASSISTANT_RELINK_OUTPUT:-}"
 
 [[ -f "$SOURCE_ARCHIVE" && ! -L "$SOURCE_ARCHIVE" ]] || {
@@ -27,7 +27,7 @@ RELINK_OUTPUT="${LIBREECHO_ASSISTANT_RELINK_OUTPUT:-}"
   exit 1
 }
 [[ "$(sha256sum "$SOURCE_ARCHIVE" | awk '{print $1}')" == "$SOURCE_SHA256" ]] || {
-  echo "ERROR: curl source hash is not the reviewed 8.21.0 release" >&2
+  echo "ERROR: curl source hash is not the reviewed 8.23.0 release" >&2
   exit 1
 }
 SOURCE_ARCHIVE="$(readlink -f "$SOURCE_ARCHIVE")"

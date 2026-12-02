@@ -63,10 +63,10 @@
     {
       "id": "mbedtls",
       "license": "Apache-2.0",
-      "source": "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.7/mbedtls-3.6.7.tar.bz2",
-      "source_archive_sha256": "a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6",
-      "version": "3.6.7",
-      "note": "dual-licensed Apache-2.0 OR GPL-2.0-or-later; used under Apache-2.0, see mbedtls-3.6.7-NOTICE.txt"
+      "source": "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2",
+      "source_archive_sha256": "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b",
+      "version": "3.6.8",
+      "note": "dual-licensed Apache-2.0 OR GPL-2.0-or-later; used under Apache-2.0, see mbedtls-3.6.8-NOTICE.txt"
     },
     {
       "id": "libogg",
@@ -147,10 +147,9 @@
     {
       "id": "libsodium",
       "license": "ISC",
-      "source": "https://archive.ubuntu.com/ubuntu/pool/main/libs/libsodium/libsodium_1.0.18.orig.tar.gz",
-      "source_archive_sha256": "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4",
-      "static_archive_sha256": "c087518c6d309233de1762b464f5b7bf5de895bd45a661011ab212713609bb61",
-      "version": "1.0.18"
+      "source": "https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz",
+      "source_archive_sha256": "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349",
+      "version": "1.0.22"
     },
     {
       "id": "bluez-sbc",

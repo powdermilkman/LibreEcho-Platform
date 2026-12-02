@@ -770,7 +770,7 @@ class SourceTests(unittest.TestCase):
         for required in (
             "GPL-2.0-only.txt", "Apache-2.0.txt", "wpa_supplicant-BSD.txt",
             "wireless-tools-copyright", "wireless-regdb-copyright",
-            "musl-1.2.5-COPYRIGHT.txt", "libsodium-1.0.18-LICENSE.txt",
+            "musl-1.2.5-COPYRIGHT.txt", "libsodium-1.0.22-LICENSE.txt",
         ):
             self.assertTrue((core / required).is_file(), required)
 
@@ -1679,10 +1679,10 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(sodium_builder.is_file())
         self.assertTrue(os.access(sodium_builder, os.X_OK))
         sodium_lock = json.loads((TOOLS_DIR / "ota/SOURCE.lock").read_text())
-        self.assertEqual(sodium_lock["version"], "1.0.18")
+        self.assertEqual(sodium_lock["version"], "1.0.22")
         self.assertEqual(
             sodium_lock["source_sha256"],
-            "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4",
+            "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349",
         )
         pipeline_build = pipeline_text("build.sh")
         pipeline_status = pipeline_text("status.sh")
@@ -5119,7 +5119,7 @@ class UiTlsPackagingTests(unittest.TestCase):
     def test_mbedtls_dependency_is_pinned_and_provenanced(self) -> None:
         lock = json.loads((TOOLS_DIR / "mbedtls/SOURCE.lock").read_text())
         self.assertEqual(lock["name"], "mbedtls")
-        self.assertEqual(lock["version"], "3.6.7")
+        self.assertEqual(lock["version"], "3.6.8")
         self.assertEqual(lock["license"], "Apache-2.0")
         self.assertRegex(lock["source_sha256"], r"^[0-9a-f]{64}$")
         self.assertTrue(
@@ -5258,7 +5258,7 @@ class UiTlsPackagingTests(unittest.TestCase):
             for header in ("ssl.h", "x509_crt.h", "pk.h", "entropy.h"):
                 (prefix / "include/mbedtls" / header).write_text("/* stub */\n")
             (prefix / "include/mbedtls/build_info.h").write_text(
-                '#define MBEDTLS_VERSION_STRING         "3.6.7"\n'
+                '#define MBEDTLS_VERSION_STRING         "3.6.8"\n'
             )
             for archive in ("libmbedcrypto.a", "libmbedx509.a", "libmbedtls.a"):
                 (prefix / "lib" / archive).write_text("not an archive\n")
@@ -5306,7 +5306,7 @@ class UiTlsPackagingTests(unittest.TestCase):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             self.assertEqual(accepted.returncode, 0, accepted.stderr)
-            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.7", accepted.stdout)
+            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.8", accepted.stdout)
 
             for name, payload in consumers.items():
                 binary = tmp / f"libreecho-{name}"
@@ -5711,7 +5711,7 @@ class UiTlsPackagingTests(unittest.TestCase):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             self.assertEqual(prefix_ok.returncode, 0, prefix_ok.stderr)
-            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.7", prefix_ok.stdout)
+            self.assertIn("ui_tls_prefix=ok mbedtls_version=3.6.8", prefix_ok.stdout)
             # A valid prefix must get past every TLS guard: the build then stops
             # on the stand-in UI checkout, not on a TLS refusal.
             reached = self.run_ui_bundle(tmp, str(valid))
@@ -5781,7 +5781,7 @@ class UiTlsPackagingTests(unittest.TestCase):
                 }
                 : > "$objs/leak.o"
                 if [ "${LE_TEST_ARCHIVE_LEAK:-0}" = 1 ]; then
-                  printf -- '-ffile-prefix-map=%s=/usr/src/mbedtls-3.6.7\\n' "$work" \\
+                  printf -- '-ffile-prefix-map=%s=/usr/src/mbedtls-3.6.8\\n' "$work" \\
                     >> "$objs/leak.o"
                   printf '%s\\n' "$work" > "$LE_TEST_FIXTURE_DIR/leaked-build-path.txt"
                 fi

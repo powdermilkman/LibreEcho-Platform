@@ -2,10 +2,10 @@ LibreEcho assistant payload runtime notices
 ===========================================
 
 The assistant payload contains LibreEcho-authored provider-neutral integration
-code, a minimal static curl 8.21.0 HTTPS client, OpenSSL 3.0.13, the Mozilla CA
+code, a minimal static curl 8.23.0 HTTPS client, OpenSSL 3.0.13, the Mozilla CA
 certificate bundle dated 2026-06-01, and compiler/runtime support code.
 
-- curl 8.21.0 — curl license; exact COPYING is embedded.
+- curl 8.23.0 — curl license; exact COPYING is embedded.
 - OpenSSL 3.0.13 — Apache-2.0; Debian copyright record is embedded.
 - Mozilla CA certificate material — MPL-2.0 and certificate-specific terms;
   exact Debian copyright record is embedded.
