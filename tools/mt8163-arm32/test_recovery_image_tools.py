@@ -770,7 +770,7 @@ class SourceTests(unittest.TestCase):
         for required in (
             "GPL-2.0-only.txt", "Apache-2.0.txt", "wpa_supplicant-BSD.txt",
             "wireless-tools-copyright", "wireless-regdb-copyright",
-            "musl-1.2.5-COPYRIGHT.txt", "libsodium-1.0.22-LICENSE.txt",
+            "musl-1.2.6-COPYRIGHT.txt", "libsodium-1.0.22-LICENSE.txt",
         ):
             self.assertTrue((core / required).is_file(), required)
 
@@ -781,7 +781,7 @@ class SourceTests(unittest.TestCase):
                 "build_busybox.sh",
             ),
             "musl": (
-                "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+                "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
                 "build_musl.sh",
             ),
             "wpa-supplicant": (
@@ -1708,7 +1708,11 @@ class SourceTests(unittest.TestCase):
         localoptions = (TOOLS_DIR / "ssh/localoptions.h").read_text()
         patch_source = (TOOLS_DIR / "ssh/patches/0002-webui-users-password-auth.patch").read_text()
         self.assertIn('PROGRAMS="dropbear dropbearkey scp"', dropbear_builder.read_text())
-        self.assertIn("dbutil.o", patch_source)
+        # Dropbear 2026.93 dropped scp's link to the ascii_* helpers; our patch
+        # used to add dbutil.o. 2026.94 fixes it upstream (dbctype.o), so the
+        # pin must stay at or above 2026.94 and the patch must not re-add it.
+        self.assertIn("dropbear-2026.94.tar.bz2", dropbear_builder.read_text())
+        self.assertNotIn("_SCPOBJS", patch_source)
         self.assertIn("scp_sha256", dropbear_builder.read_text())
         self.assertIn('"usr/bin/scp"', image_builder)
         self.assertIn('"usr/bin/scp"', image_verifier)

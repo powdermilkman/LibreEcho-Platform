@@ -219,7 +219,7 @@ fi
     def test_supervisor_reports_ready_only_when_dropbear_runs(self):
         # A fake that rejects -E exactly like the shipped --disable-syslog build.
         like_shipped = ('for a; do [ "$a" = -E ] && { printf "Invalid option -E\\n'
-                        'Dropbear server v2026.93 https://matt.ucc.asn.au/dropbear/dropbear.html\\n'
+                        'Dropbear server v2026.94 https://matt.ucc.asn.au/dropbear/dropbear.html\\n'
                         'Usage: /sbin/dropbear [options]\\n-b bannerfile\tDisplay the contents\\n" >&2; exit 1; }; done\n'
                         'while [ $# -gt 0 ]; do [ "$1" = -P ] && p=$2; shift; done\n'
                         'printf "%s\\n" "$$" > "$p"\nexec sleep 60\n')

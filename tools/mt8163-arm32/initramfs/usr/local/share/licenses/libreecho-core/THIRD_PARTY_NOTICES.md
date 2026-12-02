@@ -23,7 +23,7 @@ recorded in `COMPONENTS.json`, the image manifest, and the release SPDX SBOM.
   the pinned upstream archive and the public
   `tools/mt8163-arm32/busybox/busybox-1.37.0.config`; build metadata records the
   compiler, source/config hashes, and output hash.
-- **musl 1.2.5** — MIT. The release rebuilds the ARM32 dynamic loader from the
+- **musl 1.2.6** — MIT. The release rebuilds the ARM32 dynamic loader from the
   pinned upstream archive; build metadata records the compiler and output hash.
 - **wpa_supplicant 2.10** — BSD-3-Clause. The release rebuilds a static
   WPA2-PSK client with nl80211 preferred and WEXT retained as a fallback, using
@@ -85,14 +85,14 @@ source. The image stages that metadata at
   records the pinned upstream archive
   `https://w1.fi/releases/hostapd-2.10.tar.gz`; the verbatim licence accompanies
   this bundle as `hostapd-2.10-COPYING.txt`.
-- **dnsmasq 2.90** — GPL-2.0-or-3.0. The complete corresponding source for the
+- **dnsmasq 2.93** — GPL-2.0-or-3.0. The complete corresponding source for the
   redistributed `dnsmasq` binary is the pinned upstream archive
-  `https://thekelleys.org.uk/dnsmasq/dnsmasq-2.90.tar.xz`
-  (SHA-256 `8e50309bd837bfec9649a812e066c09b6988b73d749b7d293c06c57d46a109e4`),
+  `https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.xz`
+  (SHA-256 `0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19`),
   as recorded in the `source_offer` block of that SOURCE.lock; the builder
   refuses to build a GPL component without it. The verbatim licences accompany
-  this bundle as `dnsmasq-2.90-COPYING.txt` (GPL-2.0) and
-  `dnsmasq-2.90-COPYING-v3.txt` (GPL-3.0).
+  this bundle as `dnsmasq-2.93-COPYING.txt` (GPL-2.0) and
+  `dnsmasq-2.93-COPYING-v3.txt` (GPL-3.0).
 - **iw 5.19** — ISC. The pinned upstream archive
   `https://mirrors.edge.kernel.org/pub/software/network/iw/iw-5.19.tar.gz`; the
   verbatim licence accompanies this bundle as `iw-5.19-COPYING.txt`.

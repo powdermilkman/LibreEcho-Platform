@@ -31,7 +31,7 @@ mkdir -p "$OUTPUT"
 work=$(mktemp -d "${TMPDIR:-/tmp}/libreecho-musl-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 tar -xzf "$ARCHIVE" -C "$work"
-src="$work/musl-1.2.5"
+src="$work/musl-1.2.6"
 [[ -f "$src/COPYRIGHT" && -x "$src/configure" ]] || { printf 'ERROR: malformed musl source archive\n' >&2; exit 1; }
 cc_dir=$(cd -- "$(dirname -- "$CC")" && pwd -P)
 host_usr=$(cd -- "$cc_dir/.." && pwd -P)
@@ -58,7 +58,7 @@ export SOURCE_DATE_EPOCH=0
 (
   cd "$src"
   export PATH="$wrapper_dir:$PATH"
-  CC="$cc_wrapper" CFLAGS='-Os -ffile-prefix-map='$work'=/usr/src/musl-1.2.5 -fdebug-prefix-map='$work'=/usr/src/musl-1.2.5 -fmacro-prefix-map='$work'=/usr/src/musl-1.2.5' \
+  CC="$cc_wrapper" CFLAGS='-Os -ffile-prefix-map='$work'=/usr/src/musl-1.2.6 -fdebug-prefix-map='$work'=/usr/src/musl-1.2.6 -fmacro-prefix-map='$work'=/usr/src/musl-1.2.6' \
     LDFLAGS='-Wl,--build-id=none -s' \
     ./configure --target=armv7-alpine-linux-musleabihf --prefix=/usr --syslibdir=/lib >/dev/null
   make -j"${LIBREECHO_BUILD_JOBS:-2}" >/dev/null
@@ -78,9 +78,9 @@ import json, pathlib, sys
 out, loader_sha, compiler = sys.argv[1:]
 pathlib.Path(out).write_text(json.dumps({
     "loader_sha256": loader_sha,
-    "source_archive_sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
-    "source_url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
-    "version": "1.2.5",
+    "source_archive_sha256": "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
+    "source_url": "https://musl.libc.org/releases/musl-1.2.6.tar.gz",
+    "version": "1.2.6",
     "license": "MIT",
     "compiler": compiler,
 }, indent=2, sort_keys=True) + "\n")
