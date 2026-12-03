@@ -2365,14 +2365,16 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("feature-services-reconcile-failed", source)
         self.assertIn('return "$failed"', source)
 
-        order = (
+        # With Home Assistant voice on or off the image starts the same
+        # payload services: there is no stt or assistant daemon to ask for.
+        for marker in (
             'persisted_features="wakeword airplay2 tts"',
             'persisted_features="airplay2 tts"',
-            'persisted_features="wakeword stt airplay2 tts assistant"',
-            'persisted_features="stt airplay2 tts assistant"',
-        )
-        positions = [source.index(marker) for marker in order]
-        self.assertEqual(positions, sorted(positions))
+        ):
+            self.assertEqual(source.count(marker), 2, marker)
+        self.assertNotIn("stt airplay2 tts assistant", source)
+        transaction = (TOOLS_DIR / "initramfs" / "libreecho-generation-transaction").read_text()
+        self.assertIn("stt|assistant) continue;;", transaction)
         self.assertIn(
             "/usr/local/sbin/libreecho-reconcile-features",
             init_script,

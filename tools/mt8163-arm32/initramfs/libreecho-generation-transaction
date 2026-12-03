@@ -327,7 +327,10 @@ verify_required_services() {
     for feature in airplay2 tts wakeword stt assistant; do
         case "$feature" in
             airplay2) [ $((integrations & 16)) -ne 0 ] || continue;;
-            tts|stt|assistant) [ $((integrations & 1)) -eq 0 ] || continue;;
+            # stt and assistant are placeholder payloads in this image: no
+            # daemon exists to probe, with Home Assistant voice on or off.
+            stt|assistant) continue;;
+            tts) [ $((integrations & 1)) -eq 0 ] || continue;;
         esac
         service_probe "$feature"
     done

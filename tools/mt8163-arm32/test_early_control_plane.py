@@ -119,6 +119,16 @@ class EarlyControlPlaneContracts(unittest.TestCase):
         # optional service graph, so it is a hard gate, not "services-degraded".
         self.assertLess(self.init.index("last_check=web-status"), start)
 
+    def test_ota_health_requires_the_saved_wifi_to_be_joined(self) -> None:
+        """An OTA slot that leaves a configured device off its Wi-Fi is not confirmed."""
+        start = self.init.index("last_check=wifi-radio")
+        body = self.init[start : self.init.index("elif ota_health_services_ready", start)]
+        self.assertIn('elif [ "$CONFIRM_MODE" = ota ] &&', body)
+        self.assertIn("/data/libreecho/config/wpa_supplicant.conf", body)
+        self.assertIn("/sys/class/net/wlan0/carrier", body)
+        self.assertIn("last_check=wifi-link", body)
+        self.assertEqual(body.count("probe_ok=0"), 2)
+
     def test_adb_listener_check_requires_listen_state_and_local_port(self) -> None:
         """A connection to 5555, or a client socket, is not a listener."""
         start = self.init.index("adb_listening()")
