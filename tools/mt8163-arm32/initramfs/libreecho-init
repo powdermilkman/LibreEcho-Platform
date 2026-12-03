@@ -3414,6 +3414,18 @@ ota_health_confirm_worker()
                 # wlan0 is not confirmed, so the previous slot comes back.
                 last_check=wifi-radio
                 probe_ok=0
+            elif [ "$CONFIRM_MODE" = ota ] &&
+                    $BB grep -q '^[[:space:]]*network[[:space:]]*=' \
+                        /data/libreecho/config/wpa_supplicant.conf 2>/dev/null &&
+                    [ "$($BB cat /sys/class/net/wlan0/carrier 2>/dev/null)" != 1 ]; then
+                # A radio that registers but never joins the saved network is
+                # as unreachable as no radio. This image carries no setup
+                # hotspot to fall back on, so an update that leaves a
+                # configured device off its Wi-Fi is not confirmed either.
+                # A device with no saved network has nothing to join and is
+                # not held to this.
+                last_check=wifi-link
+                probe_ok=0
             elif ota_health_services_ready; then
                 last_check=none
                 strict_graph=1
