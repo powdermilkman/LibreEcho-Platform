@@ -3117,9 +3117,8 @@ start_feature_service_if_enabled
             self.assertNotIn(f'"etc/init.d/{script}"', builder_source)
             self.assertNotIn(f"etc/init.d/{script}", verifier.UI_INIT_NAMES)
         self.assertIn("mount_runtime || return 1", builder_source)
-        self.assertIn("airplay_enabled_at_boot=1", builder_source)
-        self.assertIn("integrations & 16", builder_source)
-        self.assertIn("persistent AirPlay disable", builder_source)
+        # The AirPlay receiver was removed; no AirPlay boot default remains.
+        self.assertNotIn("airplay_enabled_at_boot=1", builder_source)
 
     def test_streaming_voice_services_defer_until_feature_staging(self) -> None:
         init_script = (TOOLS_DIR / "initramfs/libreecho-init").read_text()

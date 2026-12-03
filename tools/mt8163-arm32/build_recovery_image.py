@@ -1199,11 +1199,8 @@ def validate_ui_startup_contract(bundle: Path) -> None:
             "unmount_runtime()",
             "mount_runtime || return 1",
             "start) start_service",
-            # AirPlay is enabled by default; the persisted integration bit is
-            # the explicit, user-controlled disable (not a boot-time default).
-            "airplay_enabled_at_boot=1",
-            "integrations & 16",
-            "persistent AirPlay disable",
+            # The fork removed the AirPlay receiver; airplayd still runs the
+            # shared audio engine and Sendspin, so there is no AirPlay default.
         ),
         "etc/init.d/libreecho-ttsd.init": (
             "RUNTIME_ROOT=",
