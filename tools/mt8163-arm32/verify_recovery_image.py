@@ -151,6 +151,12 @@ SSH_MEMBER_NAMES = {
     "sbin/dropbear", "sbin/dropbearkey", "usr/bin/scp", "etc/passwd", "etc/group",
     "etc/shells", "etc/init.d/libreecho-ssh.init",
 }
+DEBUG_ROOT_KEYS_PATH = "etc/libreecho/ssh-debug-root/authorized_keys"
+DEBUG_LOGS_INIT_PATH = "etc/init.d/libreecho-debug-logs.init"
+DEBUG_MEMBER_NAMES = {DEBUG_ROOT_KEYS_PATH, DEBUG_LOGS_INIT_PATH}
+# Set from --expected-debug-root-keys-sha256: only a debug image built for
+# those exact root keys may carry public-key login and the debug log keeper.
+EXPECTED_DEBUG_ROOT_KEYS_SHA256: str | None = None
 UI_BINARY_NAMES = {
     "usr/local/sbin/libreecho-web",
     "usr/local/sbin/libreecho-logd",
@@ -593,9 +599,11 @@ def validate_ssh(entries: dict[str, Entry], manifest: dict[str, object],
 
     if "etc/shadow" in entries:
         fail("SSH image contains forbidden /etc/shadow credential material")
+    debug = EXPECTED_DEBUG_ROOT_KEYS_SHA256 is not None
     forbidden_ssh_names = sorted(
         name for name in entries
-        if name.endswith("/authorized_keys") or name == "authorized_keys"
+        if not (debug and name == DEBUG_ROOT_KEYS_PATH) and (
+            name.endswith("/authorized_keys") or name == "authorized_keys")
         or "/.ssh/" in name or name.endswith(("/id_rsa", "/id_ecdsa", "/id_ed25519"))
     )
     if forbidden_ssh_names:
@@ -614,7 +622,10 @@ def validate_ssh(entries: dict[str, Entry], manifest: dict[str, object],
         )
 
     if not expected_enabled:
-        unexpected = sorted(name for name in SSH_MEMBER_NAMES if name in entries)
+        if debug:
+            fail("debug root keys are expected but the SSH bundle is disabled")
+        unexpected = sorted(
+            name for name in SSH_MEMBER_NAMES | DEBUG_MEMBER_NAMES if name in entries)
         if unexpected:
             fail(f"SSH bundle is disabled but members are present: {unexpected}")
         if any(name.startswith("etc/dropbear/") for name in entries):
@@ -630,13 +641,13 @@ def validate_ssh(entries: dict[str, Entry], manifest: dict[str, object],
     assert expected_scp_sha256 is not None
     expected_policy = {
         "enabled": True,
-        "activation": "saved-ssh-setting-and-webui-users",
+        "activation": "debug-always-on" if debug else "saved-ssh-setting-and-webui-users",
         "autostart": False,
         "authentication": "webui-users-sha256",
         "account_source": "/data/libreecho/config/users",
         "privilege_policy": "non-root-ephemeral-users",
-        "public_key_auth": False,
-        "root_login": False,
+        "public_key_auth": "debug-root-only" if debug else False,
+        "root_login": "debug-public-key-only" if debug else False,
         "host_keys": "persistent-/data/libreecho/config/ssh-host-ed25519-key",
     }
     for key, value in expected_policy.items():
@@ -646,8 +657,35 @@ def validate_ssh(entries: dict[str, Entry], manifest: dict[str, object],
     if not isinstance(raw_files, dict):
         fail("SSH file manifest is missing")
     files = cast(dict[str, object], raw_files)
-    if set(files) != SSH_MEMBER_NAMES:
+    if set(files) != (SSH_MEMBER_NAMES | DEBUG_MEMBER_NAMES if debug else SSH_MEMBER_NAMES):
         fail("SSH file manifest members changed")
+    if not debug and any(name in entries for name in DEBUG_MEMBER_NAMES):
+        fail("debug image members are present in a non-debug image")
+    if debug:
+        if manifest.get("debug_image") != {
+            "enabled": True,
+            "root_ssh": "public-key-only",
+            "persistent_logs": "/data/libreecho/debug-logs",
+        }:
+            fail("debug image manifest record mismatch")
+        assert EXPECTED_DEBUG_ROOT_KEYS_SHA256 is not None
+        keys = require_member(entries, DEBUG_ROOT_KEYS_PATH,
+                              EXPECTED_DEBUG_ROOT_KEYS_SHA256, 0o644)
+        if files.get(DEBUG_ROOT_KEYS_PATH) != {
+            "path": "/" + DEBUG_ROOT_KEYS_PATH,
+            "sha256": EXPECTED_DEBUG_ROOT_KEYS_SHA256,
+            "size": len(keys.data),
+            "mode": "0644",
+        }:
+            fail("debug root keys manifest record mismatch")
+        if b"PRIVATE KEY" in keys.data:
+            fail("debug root keys contain private key material")
+        logs = entries.get(DEBUG_LOGS_INIT_PATH)
+        if (logs is None or not stat.S_ISREG(logs.mode) or
+                stat.S_IMODE(logs.mode) != 0o755):
+            fail("debug log keeper is missing or has unsafe permissions")
+    elif "debug_image" in manifest:
+        fail("non-debug image declares a debug image record")
 
     def static_binary_record(name: str, expected_hash: str) -> None:
         raw_record = files.get(name)
@@ -660,8 +698,10 @@ def validate_ssh(entries: dict[str, Entry], manifest: dict[str, object],
         member = require_member(entries, name, expected_hash, 0o755)
         if elf_info(member.data) != (1, 40, 0x05000400, None, (), False):
             fail(f"SSH binary is not static ARM32 hard-float: {name}")
-        if b"authorized_keys" in member.data:
+        if b"authorized_keys" in member.data and not (debug and name == "sbin/dropbear"):
             fail(f"public-key authorization marker found in {name}")
+        if debug and name == "sbin/dropbear" and b"authorized_keys" not in member.data:
+            fail("debug image needs the public-key Dropbear build")
         expected_record = {
             "path": source_path,
             "sha256": expected_hash,
@@ -720,9 +760,11 @@ def validate_ssh(entries: dict[str, Entry], manifest: dict[str, object],
         "mode": "0755",
     }:
         fail("SSH supervisor manifest record mismatch")
+    # The supervisor names only the debug image's read-only root key file.
+    supervisor_text = supervisor.data.replace(b'"$DEBUG_ROOT_KEYS_DIR/authorized_keys"', b"")
     if (b"/etc/shadow" in supervisor.data or
             b"ssh-root-password-hash" in supervisor.data or
-            b"authorized_keys" in supervisor.data):
+            b"authorized_keys" in supervisor_text):
         fail("SSH supervisor contains forbidden credential or key material")
     if any(name.startswith("etc/dropbear/") for name in entries):
         fail("SSH image contains persistent host-key material")
@@ -2507,6 +2549,8 @@ def main() -> None:
                         help="require this static ARM32 Dropbear host-key utility in the initramfs")
     parser.add_argument("--expected-scp-sha256",
                         help="require the static ARM32 scp server-side executable in the initramfs")
+    parser.add_argument("--expected-debug-root-keys-sha256",
+                        help="debug images only: require root public-key login with these keys")
     parser.add_argument("--expected-ui-manifest-sha256",
                         help="require this pinned LibreEcho-UI file manifest")
     parser.add_argument("--expected-ui-commit",
@@ -2552,6 +2596,13 @@ def main() -> None:
     )
     add_target_arguments(parser)
     args = parser.parse_args()
+    global EXPECTED_DEBUG_ROOT_KEYS_SHA256
+    if args.expected_debug_root_keys_sha256 is not None:
+        if not re.fullmatch(r"[0-9a-f]{64}", args.expected_debug_root_keys_sha256):
+            fail("--expected-debug-root-keys-sha256 must be a SHA-256 digest")
+        if args.expected_dropbear_sha256 is None:
+            fail("debug root keys require the SSH bundle")
+    EXPECTED_DEBUG_ROOT_KEYS_SHA256 = args.expected_debug_root_keys_sha256
     validate_target_arguments(parser, args)
 
     envelope, zimage, system_map, ramdisk, boot = map(

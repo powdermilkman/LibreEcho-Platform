@@ -15,6 +15,19 @@ DROPBEAR_PIDFILE=/run/libreecho-dropbear.pid
 STATUS_FILE=/run/libreecho/ssh.status
 DROPBEAR=${DROPBEAR:-/sbin/dropbear}
 DROPBEARKEY=${DROPBEARKEY:-/sbin/dropbearkey}
+# Debug images only: the image builder places root's public keys in this
+# read-only, root-owned directory. Release images never contain it, so the
+# debug branch below is unreachable there.
+DEBUG_ROOT_KEYS_DIR=${DEBUG_ROOT_KEYS_DIR:-/etc/libreecho/ssh-debug-root}
+DEBUG_LOGS_INIT=${DEBUG_LOGS_INIT:-/etc/init.d/libreecho-debug-logs.init}
+
+debug_root_enabled()
+{
+    [ -d "$DEBUG_ROOT_KEYS_DIR" ] && [ ! -L "$DEBUG_ROOT_KEYS_DIR" ] || return 1
+    keys="$DEBUG_ROOT_KEYS_DIR/authorized_keys"
+    [ -f "$keys" ] && [ ! -L "$keys" ] && [ -s "$keys" ] || return 1
+    [ "$($BB stat -c %u "$keys" 2>/dev/null)" = 0 ]
+}
 
 log()
 {
@@ -32,6 +45,7 @@ write_status()
         printf 'authentication=webui-users-sha256\n'
         printf 'account_source=%s\n' "$USERS_FILE"
         printf 'privilege_policy=non-root-ephemeral-users\n'
+        if debug_root_enabled; then printf 'debug_root_login=public-key\n'; fi
         printf 'account_state=%s\n' "$state"
         printf 'host_keys=persistent:%s\n' "$HOSTKEY_FILE"
         if [ "$state" = start-failed ]; then printf 'start_error=%s\n' "${2:-unknown}"; fi
@@ -223,6 +237,15 @@ start_dropbear()
     dropbear_launched=0
     [ -x "$DROPBEAR" ] && [ -x "$DROPBEARKEY" ] || return 1
     key_dir=${HOSTKEY_FILE%/*}
+    debug_args=
+    if debug_root_enabled; then
+        # Root may log in with a listed key only (-g: never with a password),
+        # even before the WebUI has been set up.
+        debug_args="-D $DEBUG_ROOT_KEYS_DIR -g"
+        if [ ! -e "$key_dir" ]; then
+            $BB mkdir -p "$key_dir" && $BB chmod 0700 "$key_dir" || return 1
+        fi
+    fi
     [ -d "$key_dir" ] && [ ! -L "$key_dir" ] || return 1
     [ "$($BB stat -c %u "$key_dir" 2>/dev/null)" = 0 ] || return 1
     [ "$($BB stat -c %a "$key_dir" 2>/dev/null)" = 700 ] || return 1
@@ -255,7 +278,7 @@ start_dropbear()
     # -E; stderr already goes to the log below (#300).
     dropbear_launched=1
     $DROPBEAR -F -P "$DROPBEAR_PIDFILE" \
-        -r "$HOSTKEY_FILE" -p 0.0.0.0:22 \
+        -r "$HOSTKEY_FILE" -p 0.0.0.0:22 $debug_args \
         >/run/libreecho-ssh/dropbear.log 2>&1 &
     $BB sleep 1
     dropbear_running
@@ -298,7 +321,21 @@ run_supervisor()
 {
     last_logged=
     while :; do
-        if ! ssh_config_enabled; then
+        if debug_root_enabled; then
+            # Debug image: keep the server up for root whatever the WebUI
+            # state; WebUI accounts are added only while they are valid.
+            if ! { ssh_config_enabled && users_file_ready && sync_accounts; }; then
+                $BB rm -rf "$HOME_ROOT"
+                write_static_accounts || true
+            fi
+            if dropbear_running || start_dropbear; then
+                log_change debug-root-started
+                write_status ready || true
+            else
+                log_change start-failed
+                write_status start-failed "$(dropbear_start_error)" || true
+            fi
+        elif ! ssh_config_enabled; then
             clear_runtime_accounts
             log_change disabled
             write_status disabled || true
@@ -339,6 +376,9 @@ start_service()
     $BB mkdir -p "$STATE_ROOT" "${SUPERVISOR_PIDFILE%/*}" "${DROPBEAR_PIDFILE%/*}" || return 1
     $BB chmod 0700 "$STATE_ROOT" || return 1
     write_static_accounts || return 1
+    if debug_root_enabled && [ -x "$DEBUG_LOGS_INIT" ]; then
+        "$DEBUG_LOGS_INIT" start >/dev/null 2>&1 || log debug-logs-start-failed
+    fi
     run_supervisor &
     printf '%s\n' "$!" > "$SUPERVISOR_PIDFILE"
     $BB chmod 0600 "$SUPERVISOR_PIDFILE"

@@ -2193,9 +2193,41 @@ def add_assistant_external_payload(payload: Path, payload_manifest: Path,
     }
 
 
+DEBUG_ROOT_KEYS_PATH = "etc/libreecho/ssh-debug-root/authorized_keys"
+DEBUG_LOGS_INIT_PATH = "etc/init.d/libreecho-debug-logs.init"
+_PUBLIC_KEY_LINE = re.compile(
+    r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|"
+    r"sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)"
+    r" [A-Za-z0-9+/]+={0,3}( [ -~]*)?"
+)
+
+
+def read_debug_root_keys(path: Path) -> bytes:
+    """Return a normalised authorized_keys file of bare public keys."""
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f"ERROR: debug root keys are not a regular file: {path}")
+    lines = []
+    for raw in path.read_text(encoding="ascii").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "PRIVATE KEY" in line or not _PUBLIC_KEY_LINE.fullmatch(line):
+            raise SystemExit("ERROR: debug root keys must be bare OpenSSH public keys")
+        lines.append(line)
+    if not lines:
+        raise SystemExit("ERROR: debug root keys file holds no public key")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
 def add_ssh_bundle(stage: Path, dropbear: Path, dropbearkey: Path, scp: Path,
-                   manifest: dict[str, object]) -> None:
-    """Install the opt-in deferred WebUI-account SSH bundle."""
+                   manifest: dict[str, object],
+                   debug_root_keys: Path | None = None) -> None:
+    """Install the opt-in deferred WebUI-account SSH bundle.
+
+    With debug_root_keys (debug images only) the bundle also lets root log in
+    with those public keys and keeps logs across reboots.
+    """
+    debug = debug_root_keys is not None
     files: dict[str, object] = {}
     ssh_init = Path(__file__).resolve().parent / "ssh/libreecho-ssh.init"
     if ssh_init.is_symlink() or not ssh_init.is_file():
@@ -2229,7 +2261,11 @@ def add_ssh_bundle(stage: Path, dropbear: Path, dropbearkey: Path, scp: Path,
         if source.is_symlink() or not source.is_file():
             raise SystemExit(f"ERROR: SSH asset is not a regular file: {source}")
         data = read(source)
-        if relative in {"sbin/dropbear", "sbin/dropbearkey", "usr/bin/scp"} and b"authorized_keys" in data:
+        has_pubkey = b"authorized_keys" in data
+        if relative == "sbin/dropbear" and debug:
+            if not has_pubkey:
+                raise SystemExit("ERROR: debug image needs the public-key Dropbear build")
+        elif relative in {"sbin/dropbear", "sbin/dropbearkey", "usr/bin/scp"} and has_pubkey:
             raise SystemExit(f"ERROR: public-key authorization marker found in {source}")
         target = stage / relative
         if target.exists() or target.is_symlink():
@@ -2247,18 +2283,56 @@ def add_ssh_bundle(stage: Path, dropbear: Path, dropbearkey: Path, scp: Path,
             record["elf"] = require_elf_contract(target, 0x05000400, None, (), False)
         files[relative] = record
 
+    if debug:
+        assert debug_root_keys is not None
+        keys = read_debug_root_keys(debug_root_keys)
+        target = stage / DEBUG_ROOT_KEYS_PATH
+        if target.exists() or target.is_symlink():
+            raise SystemExit(f"ERROR: debug root keys collide with {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.chmod(0o755)
+        target.write_bytes(keys)
+        target.chmod(0o644)
+        files[DEBUG_ROOT_KEYS_PATH] = {
+            "path": "/" + DEBUG_ROOT_KEYS_PATH,
+            "sha256": sha256(keys),
+            "size": len(keys),
+            "mode": "0644",
+        }
+        logs_init = Path(__file__).resolve().parent / "debug/libreecho-debug-logs.init"
+        if logs_init.is_symlink() or not logs_init.is_file():
+            raise SystemExit(f"ERROR: debug log keeper is not a regular file: {logs_init}")
+        data = read(logs_init)
+        target = stage / DEBUG_LOGS_INIT_PATH
+        if target.exists() or target.is_symlink():
+            raise SystemExit(f"ERROR: debug log keeper collides with {target}")
+        target.write_bytes(data)
+        target.chmod(0o755)
+        files[DEBUG_LOGS_INIT_PATH] = {
+            "path": str(logs_init),
+            "sha256": sha256(data),
+            "size": len(data),
+            "mode": "0755",
+        }
+
     manifest["ssh"] = {
         "enabled": True,
-        "activation": "saved-ssh-setting-and-webui-users",
+        "activation": "debug-always-on" if debug else "saved-ssh-setting-and-webui-users",
         "autostart": False,
         "authentication": "webui-users-sha256",
         "account_source": "/data/libreecho/config/users",
         "privilege_policy": "non-root-ephemeral-users",
-        "public_key_auth": False,
-        "root_login": False,
+        "public_key_auth": "debug-root-only" if debug else False,
+        "root_login": "debug-public-key-only" if debug else False,
         "host_keys": "persistent-/data/libreecho/config/ssh-host-ed25519-key",
         "files": files,
     }
+    if debug:
+        manifest["debug_image"] = {
+            "enabled": True,
+            "root_ssh": "public-key-only",
+            "persistent_logs": "/data/libreecho/debug-logs",
+        }
 
 
 def add_network_bundle(stage: Path, wpa_supplicant: Path, wpa_metadata_path: Path,
@@ -2743,6 +2817,8 @@ def main() -> None:
                         help="static ARM32 Dropbear host-key utility")
     parser.add_argument("--scp", type=Path,
                         help="static ARM32 scp server-side transfer executable")
+    parser.add_argument("--ssh-debug-root-keys", type=Path,
+                        help="debug images only: public keys allowed to log in as root")
 
     parser.add_argument("--wmt-config-helper", type=Path,
                         help="reviewed static ARM32 configure-only WMT helper")
@@ -2850,6 +2926,8 @@ def main() -> None:
         raise SystemExit(f"ERROR: SSH bundle is explicitly enabled but missing {missing}")
     if not ssh_enabled and any(value is not None for value in ssh_options.values()):
         raise SystemExit("ERROR: SSH inputs require the explicit --ssh-enabled opt-in")
+    if args.ssh_debug_root_keys is not None and not ssh_enabled:
+        raise SystemExit("ERROR: debug root keys require the SSH bundle")
 
     ui_options = {
         "ui_bundle": args.ui_bundle,
@@ -3208,6 +3286,7 @@ def main() -> None:
             add_ssh_bundle(
                 stage, args.dropbear.resolve(), args.dropbearkey.resolve(),
                 args.scp.resolve(), manifest,
+                args.ssh_debug_root_keys.resolve() if args.ssh_debug_root_keys else None,
             )
         if connectivity_enabled:
             add_connectivity_bundle(

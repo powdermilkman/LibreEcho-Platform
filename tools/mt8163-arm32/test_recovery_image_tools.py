@@ -6408,3 +6408,123 @@ class BootHttpsImageBoundaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DebugRootSshTests(unittest.TestCase):
+    """Debug images let root log in with listed keys; release images never do."""
+
+    ELF = {"class": 1, "machine": 40, "flags": "0x05000400", "interpreter": None,
+           "needed": [], "dynamic": False}
+    KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKexampleexampleexampleexampleexample austin@mac"
+
+    def build(self, root: Path, keys: str | None, dropbear: bytes) -> tuple[dict, dict]:
+        stage = root / "stage"
+        stage.mkdir()
+        bins = {}
+        for name, data in (("dropbear", dropbear), ("dropbearkey", b"\x7fELF key"),
+                           ("scp", b"\x7fELF scp")):
+            bins[name] = root / name
+            bins[name].write_bytes(data)
+        keys_path = None
+        if keys is not None:
+            keys_path = root / "keys"
+            keys_path.write_text(keys)
+        manifest: dict[str, object] = {}
+        original = builder.require_elf_contract
+        builder.require_elf_contract = lambda *args: dict(self.ELF)
+        try:
+            builder.add_ssh_bundle(stage, bins["dropbear"], bins["dropbearkey"],
+                                   bins["scp"], manifest, keys_path)
+        finally:
+            builder.require_elf_contract = original
+        entries = {}
+        for path in stage.rglob("*"):
+            if path.is_file():
+                name = path.relative_to(stage).as_posix()
+                entries[name] = verifier.Entry(name, stat.S_IFREG | stat.S_IMODE(path.stat().st_mode),
+                                               0, 0, 0, path.read_bytes())
+        return manifest, entries
+
+    def verify(self, manifest, entries, debug_sha):
+        hashes = {name: hashlib.sha256(entries[name].data).hexdigest()
+                  for name in ("sbin/dropbear", "sbin/dropbearkey", "usr/bin/scp")}
+        original_elf = verifier.elf_info
+        original_debug = verifier.EXPECTED_DEBUG_ROOT_KEYS_SHA256
+        verifier.elf_info = lambda data: (1, 40, 0x05000400, None, (), False)
+        verifier.EXPECTED_DEBUG_ROOT_KEYS_SHA256 = debug_sha
+        try:
+            return verifier.validate_ssh(entries, manifest, hashes["sbin/dropbear"],
+                                         hashes["sbin/dropbearkey"], hashes["usr/bin/scp"])
+        finally:
+            verifier.elf_info = original_elf
+            verifier.EXPECTED_DEBUG_ROOT_KEYS_SHA256 = original_debug
+
+    def test_debug_image_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, entries = self.build(
+                root, "# Austin\n\n  " + self.KEY + "  \n", b"\x7fELF authorized_keys")
+            keys = entries["etc/libreecho/ssh-debug-root/authorized_keys"]
+            self.assertEqual(keys.data, (self.KEY + "\n").encode())
+            self.assertEqual(stat.S_IMODE(keys.mode), 0o644)
+            self.assertIn("etc/init.d/libreecho-debug-logs.init", entries)
+            self.assertEqual(manifest["ssh"]["root_login"], "debug-public-key-only")
+            self.assertEqual(manifest["debug_image"]["root_ssh"], "public-key-only")
+            digest = hashlib.sha256(keys.data).hexdigest()
+            self.assertTrue(self.verify(manifest, entries, digest))
+            # A verifier not told to expect a debug image refuses it.
+            with self.assertRaises(SystemExit):
+                self.verify(manifest, entries, None)
+            # And one expecting other keys refuses it too.
+            with self.assertRaises(SystemExit):
+                self.verify(manifest, entries, "0" * 64)
+
+    def test_release_image_round_trip_has_no_debug_members(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, entries = self.build(root, None, b"\x7fELF dropbear")
+            self.assertNotIn("etc/libreecho/ssh-debug-root/authorized_keys", entries)
+            self.assertNotIn("etc/init.d/libreecho-debug-logs.init", entries)
+            self.assertIs(manifest["ssh"]["root_login"], False)
+            self.assertNotIn("debug_image", manifest)
+            self.assertTrue(self.verify(manifest, entries, None))
+            with self.assertRaises(SystemExit):
+                self.verify(manifest, entries, "0" * 64)
+
+    def test_release_image_rejects_public_key_dropbear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self.build(Path(tmp), None, b"\x7fELF authorized_keys")
+
+    def test_debug_image_needs_public_key_dropbear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self.build(Path(tmp), self.KEY, b"\x7fELF dropbear")
+
+    def test_debug_keys_must_be_bare_public_keys(self):
+        for bad in ("", "# only a comment\n", "-----BEGIN OPENSSH PRIVATE KEY-----\n",
+                    'command="sh" ' + self.KEY, "ssh-ed25519 not/base64!"):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(SystemExit):
+                    self.build(Path(tmp), bad, b"\x7fELF authorized_keys")
+
+    def test_debug_log_keeper_rotates_and_snapshots(self):
+        script = TOOLS_DIR / "debug/libreecho-debug-logs.init"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / "logs"
+            (logs / "boot-0").mkdir(parents=True)
+            (logs / "boot-0" / "old").write_text("previous boot")
+            (logs / "boot-4").mkdir()
+            bb = root / "bb"
+            bb.write_text('#!/bin/sh\ncmd=$1; shift\ncase "$cmd" in dmesg) echo kernel-line;; '
+                          'sync) ;; *) exec "$cmd" "$@";; esac\n')
+            bb.chmod(0o755)
+            env = dict(os.environ, BB=str(bb), DEBUG_LOG_ROOT=str(logs), DEBUG_LOG_KEEP="5")
+            src = script.read_text()
+            body = src[:src.index("case \"${1:-}\" in")]
+            subprocess.run(["sh", "-c", body + "rotate && snapshot"], env=env, check=True, timeout=30)
+            self.assertEqual((logs / "boot-1" / "old").read_text(), "previous boot")
+            self.assertEqual(sorted(p.name for p in logs.iterdir()), ["boot-0", "boot-1"])
+            self.assertIn("kernel-line", (logs / "boot-0" / "dmesg.txt").read_text())
+            self.assertIn("== uptime", (logs / "boot-0" / "state.txt").read_text())

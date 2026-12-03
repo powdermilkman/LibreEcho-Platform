@@ -181,23 +181,25 @@ fi
             if flag in build:
                 self.assertNotIn(option, options, f'{option} is unavailable with {flag}')
 
-    def _run_supervisor_until(self, root, env, drop_body, predicate, seconds=15):
+    def _run_supervisor_until(self, root, env, drop_body, predicate, seconds=15,
+                              ssh_switch=True, users_ready=True):
         """Run the real supervisor loop against a fake dropbear; return ssh.status text."""
         drop = Path(env['DROPBEAR'])
         drop.write_text('#!/bin/sh\n' + drop_body)
         drop.chmod(0o755)
         status = root / 'ssh.status'
-        funcs = self._ssh_functions('log', 'log_change', 'write_status', 'ssh_config_enabled',
+        funcs = self._ssh_functions('debug_root_enabled', 'log', 'log_change', 'write_status',
+                                    'ssh_config_enabled',
                                     'dropbear_running', 'stop_dropbear', 'start_dropbear',
                                     'dropbear_start_error', 'clear_runtime_accounts',
                                     'run_supervisor', state=root / 'state')
         config = root / 'web-config.json'
-        config.write_text('{"ssh":true}')
+        config.write_text('{"ssh":true}' if ssh_switch else '{"ssh":false}')
         config.chmod(0o600)
         env = dict(env, CONFIG_FILE=str(config))
         script = ('STATUS_FILE=' + str(status) + '\n' + funcs +
-                  '\nusers_file_ready() { return 0; }\nsync_accounts() { return 0; }\n'
-                  'write_static_accounts() { return 0; }\nrun_supervisor\n')
+                  '\nusers_file_ready() { return %d; }\nsync_accounts() { return 0; }\n'
+                  'write_static_accounts() { return 0; }\nrun_supervisor\n' % (0 if users_ready else 1))
         proc = subprocess.Popen(['sh', '-c', script], env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
         import signal
@@ -244,6 +246,44 @@ fi
             self.assertIn('account_state=start-failed\n', text)
             self.assertNotIn('account_state=ready', text)
             self.assertIn('start_error=Invalid option -E x0m\n', text)
+
+    def test_debug_image_keeps_root_key_login_up_without_webui_users(self):
+        # Debug images: Dropbear runs for root's listed keys (-D, -g: never a
+        # root password) even with the SSH switch off and no WebUI users.
+        record = ('for a; do printf "%s\\n" "$a" >> "$ARGS_LOG"; done\n'
+                  'while [ $# -gt 0 ]; do [ "$1" = -P ] && p=$2; shift; done\n'
+                  'printf "%s\\n" "$$" > "$p"\nexec sleep 60\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env, _ = self._dropbear_env(root)
+            keys = root / 'ssh-debug-root'
+            keys.mkdir()
+            (keys / 'authorized_keys').write_text('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI test\n')
+            env = dict(env, DEBUG_ROOT_KEYS_DIR=str(keys), ARGS_LOG=str(root / 'args'))
+            text = self._run_supervisor_until(root, env, record,
+                                              lambda t: 'account_state=' in t,
+                                              ssh_switch=False, users_ready=False)
+            self.assertIn('account_state=ready\n', text)
+            self.assertIn('debug_root_login=public-key\n', text)
+            args = (root / 'args').read_text().split()
+            self.assertIn('-g', args)
+            self.assertEqual(args[args.index('-D') + 1], str(keys))
+
+    def test_release_image_never_passes_debug_options(self):
+        record = ('for a; do printf "%s\\n" "$a" >> "$ARGS_LOG"; done\n'
+                  'while [ $# -gt 0 ]; do [ "$1" = -P ] && p=$2; shift; done\n'
+                  'printf "%s\\n" "$$" > "$p"\nexec sleep 60\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env, _ = self._dropbear_env(root)
+            env = dict(env, DEBUG_ROOT_KEYS_DIR=str(root / 'absent'), ARGS_LOG=str(root / 'args'))
+            text = self._run_supervisor_until(root, env, record,
+                                              lambda t: 'account_state=' in t)
+            self.assertIn('account_state=ready\n', text)
+            self.assertNotIn('debug_root_login', text)
+            args = (root / 'args').read_text().split()
+            self.assertNotIn('-D', args)
+            self.assertNotIn('-g', args)
 
     def test_supervisor_logs_each_state_change_once(self):
         funcs = self._ssh_functions('log_change')

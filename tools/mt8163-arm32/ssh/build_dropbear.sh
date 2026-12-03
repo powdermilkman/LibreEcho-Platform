@@ -24,6 +24,14 @@ CC="${DROPBEAR_CC:-${CROSS_PREFIX}gcc}"
 STRIP="${DROPBEAR_STRIP:-${CROSS_PREFIX}strip}"
 BUILD_CC="${DROPBEAR_BUILD_CC:-cc}"
 JOBS="${JOBS:-$(nproc)}"
+# Debug images only: 1 adds public-key login for root (see
+# localoptions-debug-root.h). Release builds keep the default 0.
+DEBUG_ROOT="${DROPBEAR_DEBUG_ROOT:-0}"
+case "$DEBUG_ROOT" in
+  0) LOCALOPTIONS="$SSH_DIR/localoptions.h" ;;
+  1) LOCALOPTIONS="$SSH_DIR/localoptions-debug-root.h" ;;
+  *) echo "ERROR: DROPBEAR_DEBUG_ROOT must be 0 or 1" >&2; exit 1 ;;
+esac
 EXPECTED_SOURCE_SHA256="e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81"
 EXPECTED_LIBCRYPT_DEV_SHA256="58010a8f588477dae4444f3b92636ef4e02aa2d21ab4587d33702299163a5380"
 EXPECTED_LIBCRYPT_RUNTIME_SHA256="198990e999add09e21b0ab3522c94333a0e135656c7f00960f534cec15477a74"
@@ -64,7 +72,7 @@ mkdir -p "$SOURCE_DIR" "$OUTPUT_DIR" "$LIBCRYPT_ROOT"
 tar --extract --bzip2 --file "$SOURCE_ARCHIVE" --strip-components=1 --directory "$SOURCE_DIR"
 dpkg-deb --extract "$LIBCRYPT_DEV_PACKAGE" "$LIBCRYPT_ROOT"
 dpkg-deb --extract "$LIBCRYPT_RUNTIME_PACKAGE" "$LIBCRYPT_ROOT"
-cp -- "$SSH_DIR/localoptions.h" "$SOURCE_DIR/localoptions.h"
+cp -- "$LOCALOPTIONS" "$SOURCE_DIR/localoptions.h"
 patch -d "$SOURCE_DIR" -p1 --forward < "$PATCH_DIR/0001-linux-pty-controlling-tty.patch"
 patch -d "$SOURCE_DIR" -p1 --forward < "$PATCH_DIR/0002-webui-users-password-auth.patch"
 patch -d "$SOURCE_DIR" -p1 --forward < "$PATCH_DIR/0003-webui-users-password-branch.patch"
@@ -116,10 +124,17 @@ for binary in dropbear dropbearkey scp; do
     exit 1
   }
 done
-! strings "$OUTPUT_DIR/dropbear" | grep -q 'authorized_keys' || {
-  echo "ERROR: public-key authorization code appears in dropbear" >&2
-  exit 1
-}
+if [[ "$DEBUG_ROOT" == 1 ]]; then
+  strings "$OUTPUT_DIR/dropbear" | grep -q 'authorized_keys' || {
+    echo "ERROR: debug dropbear lacks public-key authorization" >&2
+    exit 1
+  }
+else
+  ! strings "$OUTPUT_DIR/dropbear" | grep -q 'authorized_keys' || {
+    echo "ERROR: public-key authorization code appears in dropbear" >&2
+    exit 1
+  }
+fi
 
 dropbear_sha256="$(sha256sum "$OUTPUT_DIR/dropbear" | awk '{print $1}')"
 dropbearkey_sha256="$(sha256sum "$OUTPUT_DIR/dropbearkey" | awk '{print $1}')"
@@ -141,7 +156,7 @@ dropbear_sha256=$dropbear_sha256
 dropbearkey_sha256=$dropbearkey_sha256
 scp_sha256=$scp_sha256
 server_auth=webui-users-sha256
-server_public_key_auth=disabled
+server_public_key_auth=$([[ "$DEBUG_ROOT" == 1 ]] && echo debug-root-only || echo disabled)
 pty_backend=linux-unix98-existing-slave
 static=1
 EOF
