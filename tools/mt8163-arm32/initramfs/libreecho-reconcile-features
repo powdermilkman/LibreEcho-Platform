@@ -295,8 +295,17 @@ reconcile_topology()
     if [ "$ha_enabled" -eq 1 ]; then
         # ttsd stays wanted in Home Assistant mode: timerd reminders and the
         # esphomed announce action speak through the local TTS socket.
-        stop_service agentd "$RUN_ROOT/libreecho/agent.sock" || return 1
-        stop_service sttd "$RUN_ROOT/libreecho/stt.sock" || return 1
+        # An image without the on-device assistant or recogniser ships no
+        # agentd/sttd init script; absent and never started is already stopped,
+        # but an orphan pidfile still fails closed.
+        for voice_service in agentd:agent sttd:stt; do
+            voice_name=${voice_service%%:*}
+            if [ -x "$INIT_ROOT/libreecho-$voice_name.init" ] ||
+               [ -e "$VAR_RUN_ROOT/libreecho-$voice_name.pid" ]; then
+                stop_service "$voice_name" \
+                    "$RUN_ROOT/libreecho/${voice_service#*:}.sock" || return 1
+            fi
+        done
         start_daemon_service esphomed || return 1
     else
         stop_service esphomed || return 1

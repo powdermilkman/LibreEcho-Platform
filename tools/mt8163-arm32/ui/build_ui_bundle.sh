@@ -436,16 +436,6 @@ done
 # strip loop below, because stripping removes the symbols that prove it.
 verify_radiod_opus_capability "$UI_SOURCE/build/libreecho-radiod"
 
-# These clients need only libc and the ramdisk already carries the pinned musl
-# loader. Avoid embedding a separate static glibc copy in each constrained
-# 16 MiB boot image.
-env LD_LIBRARY_PATH="$MUSL_NATIVE_LIB" \
-    "$MAKE_BIN" -B -C "$UI_SOURCE" \
-    CROSS_COMPILE= CC="$MUSL_CC --sysroot=$MUSL_SYSROOT" \
-    CFLAGS="-Os -ffunction-sections -fdata-sections" \
-    LDFLAGS="-Wl,--gc-sections" \
-    build/libreecho-sttd-wyoming build/libreecho-ttsd-wyoming
-
 for binary in \
     libreecho-web libreecho-logd libreecho-networkd libreecho-timed \
     libreecho-timerd libreecho-watchdogd \
@@ -469,31 +459,6 @@ do
     fi
 done
 
-for binary in libreecho-sttd-wyoming libreecho-ttsd-wyoming
-do
-    path="$UI_SOURCE/build/$binary"
-    [[ -f "$path" && ! -L "$path" ]] || {
-        echo "ERROR: missing UI binary: $path" >&2
-        exit 1
-    }
-    description=$(file -b "$path")
-    case "$description" in
-        *"ELF 32-bit"*"ARM"*"dynamically linked"*) ;;
-        *) echo "ERROR: Wyoming client is not dynamic ARM32: $path: $description" >&2; exit 1 ;;
-    esac
-    readelf -l "$path" |
-        grep -q 'Requesting program interpreter: /lib/ld-musl-armhf.so.1' || {
-            echo "ERROR: Wyoming client musl interpreter changed: $path" >&2
-            exit 1
-        }
-    needed=$(readelf -d "$path" |
-        sed -n 's/.*Shared library: \[\([^]]*\)\].*/\1/p')
-    [[ "$needed" == "libc.musl-armv7.so.1" ]] || {
-        echo "ERROR: Wyoming client dependencies changed: $path: $needed" >&2
-        exit 1
-    }
-done
-
 mkdir -p "$OUTPUT/sbin" "$OUTPUT/share/libreecho/web" \
     "$OUTPUT/share/libreecho/sounds" "$OUTPUT/etc/init.d" \
     "$OUTPUT/etc/libreecho/avahi-services"
@@ -503,8 +468,7 @@ for binary in \
     libreecho-timerd libreecho-watchdogd \
     libreecho-audiod libreecho-micd libreecho-ledd libreecho-buttond \
     libreecho-radiod libreecho-btd \
-    libreecho-airplayd libreecho-esphomed \
-    libreecho-sttd-wyoming libreecho-ttsd-wyoming libreecho-mdnsd
+    libreecho-airplayd libreecho-esphomed libreecho-mdnsd
 do
     install -m 0755 "$UI_SOURCE/build/$binary" "$OUTPUT/sbin/$binary"
     "$STRIP_BIN" --strip-unneeded "$OUTPUT/sbin/$binary"
@@ -522,8 +486,7 @@ for script in \
     libreecho-audiod.init libreecho-micd.init libreecho-ledd.init \
     libreecho-buttond.init libreecho-radiod.init libreecho-btd.init \
     libreecho-airplayd.init libreecho-ttsd.init \
-    libreecho-waked.init libreecho-sttd.init libreecho-agentd.init \
-    libreecho-esphomed.init
+    libreecho-waked.init libreecho-esphomed.init
 do
     install -m 0755 "$UI_SOURCE/init/$script" "$OUTPUT/etc/init.d/$script"
 done

@@ -1191,24 +1191,6 @@ def validate_ui_startup_contract(bundle: Path) -> None:
                 "start_service\n        mark_startup_ready >/dev/null 2>&1 &",
             ),
         ),
-        (
-            "etc/init.d/libreecho-agentd.init",
-            (
-                "AGENT_DEPENDENCY_TIMEOUT_SECONDS=${AGENT_DEPENDENCY_TIMEOUT_SECONDS:-90}",
-                "AGENT_DEPENDENCY_POLL_SECONDS=${AGENT_DEPENDENCY_POLL_SECONDS:-1}",
-                "RUNTIME_ROOT=",
-                "mount_runtime()",
-                "unmount_runtime()",
-                "mount_runtime || return 1",
-                "dependency_sockets_ready()",
-                "missing_dependency_sockets()",
-                "wait_for_dependency_sockets()",
-                "remaining=$((AGENT_DEPENDENCY_TIMEOUT_SECONDS - elapsed))",
-                "poll_seconds=$AGENT_DEPENDENCY_POLL_SECONDS",
-                'sleep "$poll_seconds"',
-                "wait_for_dependency_sockets || {",
-            ),
-        ),
     )
     payload_contracts = {
         "etc/init.d/libreecho-airplayd.init": (
@@ -1222,13 +1204,6 @@ def validate_ui_startup_contract(bundle: Path) -> None:
             "airplay_enabled_at_boot=1",
             "integrations & 16",
             "persistent AirPlay disable",
-        ),
-        "etc/init.d/libreecho-sttd.init": (
-            "RUNTIME_ROOT=",
-            "mount_runtime()",
-            "unmount_runtime()",
-            "mount_runtime || return 1",
-            "start) start_service",
         ),
         "etc/init.d/libreecho-ttsd.init": (
             "RUNTIME_ROOT=",
@@ -1419,11 +1394,12 @@ def add_ui_bundle(stage: Path, bundle: Path, source: Path,
         "libreecho-audiod", "libreecho-micd", "libreecho-ledd", "libreecho-buttond",
         "libreecho-radiod", "libreecho-btd", "libreecho-airplayd",
         "libreecho-esphomed", "libreecho-mdnsd",
-        "libreecho-sttd-wyoming", "libreecho-ttsd-wyoming",
     }
-    allowed_inits = (allowed_binaries - {"libreecho-mdnsd", "libreecho-sttd-wyoming",
-                                       "libreecho-ttsd-wyoming"}) | {
-        "libreecho-sttd", "libreecho-ttsd", "libreecho-agentd", "libreecho-waked",
+    # This fork has no on-device speech-to-text or assistant: their init scripts
+    # and the Wyoming clients are gone, and the stt/assistant slots carry a
+    # placeholder payload only.
+    allowed_inits = (allowed_binaries - {"libreecho-mdnsd"}) | {
+        "libreecho-ttsd", "libreecho-waked",
     }
     allowed_fixed = {f"sbin/{name}" for name in allowed_binaries} | {
         f"etc/init.d/{name}.init" for name in allowed_inits
@@ -1458,16 +1434,9 @@ def add_ui_bundle(stage: Path, bundle: Path, source: Path,
             "mode": f"{mode:04o}",
         }
         if elf:
-            if target.name in {
-                    "libreecho-sttd-wyoming", "libreecho-ttsd-wyoming"}:
-                record["elf"] = require_elf_contract(
-                    target, 0x05000400, "/lib/ld-musl-armhf.so.1",
-                    ("libc.musl-armv7.so.1",), True,
-                )
-            else:
-                record["elf"] = require_elf_contract(
-                    target, 0x05000400, None, (), False,
-                )
+            record["elf"] = require_elf_contract(
+                target, 0x05000400, None, (), False,
+            )
         files[target_name] = record
 
     for binary in (
@@ -1476,7 +1445,6 @@ def add_ui_bundle(stage: Path, bundle: Path, source: Path,
         "libreecho-audiod", "libreecho-micd",
         "libreecho-ledd", "libreecho-buttond", "libreecho-radiod", "libreecho-btd",
         "libreecho-airplayd", "libreecho-esphomed",
-        "libreecho-sttd-wyoming", "libreecho-ttsd-wyoming",
         # The shared discovery supervisor: the 0.14 mDNS re-arch moved
         # responder ownership here, and without the binary the init falls back
         # to a bare Avahi that publishes nothing the image's own contract
@@ -1492,7 +1460,7 @@ def add_ui_bundle(stage: Path, bundle: Path, source: Path,
         "libreecho-micd.init", "libreecho-ledd.init", "libreecho-buttond.init",
         "libreecho-radiod.init", "libreecho-btd.init",
         "libreecho-airplayd.init", "libreecho-ttsd.init", "libreecho-waked.init",
-        "libreecho-sttd.init", "libreecho-agentd.init", "libreecho-esphomed.init",
+        "libreecho-esphomed.init",
     ):
         copy_file(f"etc/init.d/{script}", f"etc/init.d/{script}", 0o755)
     copy_file("etc/libreecho/web-config.json", "etc/libreecho/web-config.json", 0o600)

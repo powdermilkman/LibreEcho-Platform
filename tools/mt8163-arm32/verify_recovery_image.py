@@ -166,8 +166,6 @@ UI_BINARY_NAMES = {
     "usr/local/sbin/libreecho-btd",
     "usr/local/sbin/libreecho-airplayd",
     "usr/local/sbin/libreecho-esphomed",
-    "usr/local/sbin/libreecho-sttd-wyoming",
-    "usr/local/sbin/libreecho-ttsd-wyoming",
     "usr/local/sbin/libreecho-mdnsd",
 }
 UI_INIT_NAMES = {
@@ -186,8 +184,6 @@ UI_INIT_NAMES = {
     "etc/init.d/libreecho-airplayd.init",
     "etc/init.d/libreecho-ttsd.init",
     "etc/init.d/libreecho-waked.init",
-    "etc/init.d/libreecho-sttd.init",
-    "etc/init.d/libreecho-agentd.init",
     "etc/init.d/libreecho-esphomed.init",
 }
 UI_FIXED_NAMES = UI_BINARY_NAMES | UI_INIT_NAMES | {
@@ -921,15 +917,7 @@ def validate_ui(entries: dict[str, Entry], manifest: dict[str, object],
         if name.startswith("usr/local/share/libreecho/sounds/") and not member.data:
             fail(f"UI action sound is empty: {name}")
         if name in UI_BINARY_NAMES:
-            if name in {
-                    "usr/local/sbin/libreecho-sttd-wyoming",
-                    "usr/local/sbin/libreecho-ttsd-wyoming"}:
-                expected_elf = (
-                    1, 40, 0x05000400, "/lib/ld-musl-armhf.so.1",
-                    ("libc.musl-armv7.so.1",), True,
-                )
-            else:
-                expected_elf = (1, 40, 0x05000400, None, (), False)
+            expected_elf = (1, 40, 0x05000400, None, (), False)
             if elf_info(member.data) != expected_elf:
                 fail(f"UI binary ARM32 ABI contract changed: {name}")
 

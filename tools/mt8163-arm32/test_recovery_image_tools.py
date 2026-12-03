@@ -2308,14 +2308,14 @@ class PolicyTests(unittest.TestCase):
                 builder.validate_ui_startup_contract(bundle)
             led.write_text(valid_led)
 
-            sttd = bundle / "etc/init.d/libreecho-sttd.init"
-            sttd.write_text(feature_script.replace(
+            ttsd = bundle / "etc/init.d/libreecho-ttsd.init"
+            ttsd.write_text(feature_script.replace(
                 "mount_runtime() {\n",
-                "mount_runtime() {\n    mount -t squashfs -o loop,ro /data/libreecho/features/stt/payload.squashfs \"$RUNTIME_ROOT\"\n",
+                "mount_runtime() {\n    mount -t squashfs -o loop,ro /data/libreecho/features/tts/payload.squashfs \"$RUNTIME_ROOT\"\n",
             ))
             with self.assertRaisesRegex(SystemExit, "legacy payload bytes"):
                 builder.validate_ui_startup_contract(bundle)
-            sttd.write_text(feature_script.replace("/proc/self/mountinfo", "/dev/null"))
+            ttsd.write_text(feature_script.replace("/proc/self/mountinfo", "/dev/null"))
             with self.assertRaisesRegex(SystemExit, "does not verify the generation mount"):
                 builder.validate_ui_startup_contract(bundle)
 
@@ -3109,11 +3109,13 @@ start_feature_service_if_enabled
         builder_source = (TOOLS_DIR / "build_recovery_image.py").read_text()
         for script in (
             "libreecho-airplayd.init",
-            "libreecho-sttd.init",
             "libreecho-ttsd.init",
-            "libreecho-agentd.init",
         ):
             self.assertIn(f'"etc/init.d/{script}"', builder_source)
+        # No on-device recogniser or assistant: their init scripts are gone.
+        for script in ("libreecho-sttd.init", "libreecho-agentd.init"):
+            self.assertNotIn(f'"etc/init.d/{script}"', builder_source)
+            self.assertNotIn(f"etc/init.d/{script}", verifier.UI_INIT_NAMES)
         self.assertIn("mount_runtime || return 1", builder_source)
         self.assertIn("airplay_enabled_at_boot=1", builder_source)
         self.assertIn("integrations & 16", builder_source)
@@ -3718,15 +3720,17 @@ start_feature_service_if_enabled
                     )
                     self.assertIn(expected_log, log_lines, label)
 
-    def test_remote_wyoming_clients_use_pinned_musl_runtime(self) -> None:
+    def test_removed_wyoming_clients_are_not_shipped(self) -> None:
+        # This fork has no Local/Custom voice modes: the UI no longer builds
+        # the Wyoming STT/TTS clients, so the image neither builds nor
+        # accepts them.
         bundle_source = (TOOLS_DIR / "ui/build_ui_bundle.sh").read_text()
         builder_source = (TOOLS_DIR / "build_recovery_image.py").read_text()
-        verifier_source = (TOOLS_DIR / "verify_recovery_image.py").read_text()
-        for source in (bundle_source, builder_source, verifier_source):
-            self.assertIn("libreecho-sttd-wyoming", source)
-            self.assertIn("libreecho-ttsd-wyoming", source)
-            self.assertIn("/lib/ld-musl-armhf.so.1", source)
-            self.assertIn("libc.musl-armv7.so.1", source)
+        for source in (bundle_source, builder_source):
+            self.assertNotIn("libreecho-sttd-wyoming", source)
+            self.assertNotIn("libreecho-ttsd-wyoming", source)
+        for name in ("libreecho-sttd-wyoming", "libreecho-ttsd-wyoming"):
+            self.assertNotIn(f"usr/local/sbin/{name}", verifier.UI_BINARY_NAMES)
 
     def test_fresh_install_confirms_its_own_boot_slot(self) -> None:
         # A clean install (BROM/Amonet or factory) writes no update record.
@@ -4804,8 +4808,8 @@ class EsphomeShippingTests(unittest.TestCase):
             self.assertIn(f"usr/local/sbin/{name}", verifier.UI_BINARY_NAMES)
             self.assertIn(f"etc/init.d/{name}.init", verifier.UI_INIT_NAMES)
         for name in ("libreecho-sttd-wyoming", "libreecho-ttsd-wyoming"):
-            self.assertIn(name, bundle)
-            self.assertIn(f"usr/local/sbin/{name}", verifier.UI_BINARY_NAMES)
+            self.assertNotIn(name, bundle)
+            self.assertNotIn(f"usr/local/sbin/{name}", verifier.UI_BINARY_NAMES)
         self.assertNotIn("usr/local/sbin/libreecho-wyomingd", verifier.UI_BINARY_NAMES)
         self.assertIn('ESPHOMED_NOISE=1 ESPHOMED_TLS_LIBS="$TLS_LIBS"', bundle)
         self.assertIn('"$VERIFY_TLS" --noise-prefix "$MBEDTLS_ROOT"', bundle)
