@@ -2513,9 +2513,10 @@ class PolicyTests(unittest.TestCase):
                 [
                     "libreecho-wyomingd.init:stop",
                     "libreecho-esphomed.init:stop",
-                    "libreecho-waked.init:start", "libreecho-sttd.init:start",
+                    # No speech-to-text or assistant daemon: this image has
+                    # none, with Home Assistant voice on or off.
+                    "libreecho-waked.init:start",
                     "libreecho-airplayd.init:start", "libreecho-ttsd.init:start",
-                    "libreecho-agentd.init:start",
                 ],
             )
             # The fresh-v3 case measured on the Biscuit Dot: generation mounts
@@ -2564,9 +2565,10 @@ class PolicyTests(unittest.TestCase):
                 [
                     "libreecho-wyomingd.init:stop",
                     "libreecho-esphomed.init:stop",
-                    "libreecho-waked.init:start", "libreecho-sttd.init:start",
+                    # No speech-to-text or assistant daemon: this image has
+                    # none, with Home Assistant voice on or off.
+                    "libreecho-waked.init:start",
                     "libreecho-airplayd.init:start", "libreecho-ttsd.init:start",
-                    "libreecho-agentd.init:start",
                 ],
             )
             self.assertNotIn("libreecho-airplayd.init:stop", disabled_actions)
@@ -2603,15 +2605,19 @@ class PolicyTests(unittest.TestCase):
             )
             proc_unix.write_text("".join(proc_lines))
 
+            # The assistant payload has no daemon to start, so its absence is
+            # not a failure; a payload a started service lives in still is.
             set_mounted("assistant", False)
+            subprocess.run(["sh", str(helper)], env=env, check=True)
+            set_mounted("assistant", True)
+            set_mounted("tts", False)
             failed = subprocess.run(["sh", str(helper)], env=env, check=False)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn(
-                "feature-reconcile-payload-missing:assistant",
+                "feature-reconcile-payload-missing:tts",
                 (root / "reconcile.log").read_text(),
             )
-
-            set_mounted("assistant", True)
+            set_mounted("tts", True)
             airplay_socket = socket_paths["airplayd"]
             self.assertIsNotNone(airplay_socket)
             if not airplay_socket.exists():
@@ -2706,8 +2712,7 @@ class PolicyTests(unittest.TestCase):
             subprocess.run(["sh", str(helper)], env=env, check=True, timeout=10)
             self.assertEqual(actions.read_text().splitlines(), [
                 "libreecho-esphomed.init:stop", "libreecho-waked.init:start",
-                "libreecho-sttd.init:start", "libreecho-airplayd.init:start",
-                "libreecho-ttsd.init:start", "libreecho-agentd.init:start"])
+                "libreecho-airplayd.init:start", "libreecho-ttsd.init:start"])
             self.assertEqual((data / "libreecho/config/web-config.json").read_text(), saved_custom)
             self.assertFalse((states / "esphomed").exists())
             (data / "libreecho/config/web-config.json").write_text('{"integrations":21}\n')
@@ -4882,7 +4887,6 @@ class EsphomeShippingTests(unittest.TestCase):
             for missing in ("usr/local/sbin/libreecho-esphomed",
                             "etc/init.d/libreecho-esphomed.init",
                             "usr/local/sbin/libreecho-watchdogd",
-                            "usr/local/sbin/libreecho-sttd-wyoming",
                             "etc/libreecho/avahi-services/esphome.service"):
                 with self.subTest(missing=missing), self.assertRaises(SystemExit):
                     verifier.validate_ui({k:v for k,v in entries.items() if k != missing},
