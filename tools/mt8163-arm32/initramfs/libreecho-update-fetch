@@ -342,7 +342,13 @@ read_dev_release_pointer()
     # Reuse the registered bounded-probe temporary lifecycle.
     pointer=$ROOT/.control-range-probe.$$
     load_fetch_target
-    pointer_url=$RELEASE_BASE/download/$TARGET_SLUG-dev-channel/release-pointer-v3.txt
+    # A debug image (root SSH key baked in) follows its own pointer, which
+    # only debug builds advance, so it never meets a normal dev build's
+    # pointer and a normal image never meets a debug build.
+    pointer_channel=$TARGET_SLUG-dev-channel
+    [ -f "${DEBUG_IMAGE_KEYS:-/etc/libreecho/ssh-debug-root/authorized_keys}" ] &&
+        pointer_channel=$TARGET_SLUG-dev-debug-channel
+    pointer_url=$RELEASE_BASE/download/$pointer_channel/release-pointer-v3.txt
     bounded_curl "$pointer" "$CURL_HEADERS" 257 60 "$pointer_url"
     curl_detail=$(downloader_stderr)
     parse_response_headers "$CURL_HEADERS" || die dev_discovery_headers

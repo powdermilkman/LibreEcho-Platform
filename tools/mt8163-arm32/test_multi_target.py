@@ -665,7 +665,12 @@ class RadarTreeDiffTests(unittest.TestCase):
             # pin its reviewed source too.
             # The microWakeWord payload replaces the reduced ONNX Runtime in
             # add_wakeword_external_payload; pin that reviewed source as well.
-            v3_reviewed = {'validate_ui_startup_contract': '8dd95bb9682fe8ddddc2f746a875354b76bb19af2bbefbcc2818d618ed0e18de',
+            # The fork's image drops on-device STT/assistant pieces (229a7950)
+            # and the AirPlay boot-default check (080c6292) from the startup
+            # contract and add_ui_bundle (229a7950); their pins follow those reviewed
+            # edits.
+            v3_reviewed = {'validate_ui_startup_contract': '1f966fe8e709a444ea6a12e70abc140472cc4009802d282964bca80571962747',
+                           'add_ui_bundle': 'a1e62cd9c3ca1d1d2cd2656625d79b2b9fd1b9b62f1995ff8e4f144218ea62b8',
                            'add_ssh_bundle': '6d29284111c125213c45cbdc9c9d5b909b67f9f1b3612593b26278ce4065a4c2',
                            'add_wakeword_external_payload': '0c3d4a26aa881a292835d125f39cbad5ac89be021bab326672954db37ac63a5f'}
             for name, digest in v3_reviewed.items():

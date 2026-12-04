@@ -26,7 +26,7 @@ def field_map(record: str) -> dict:
 
 
 class DevDiscoveryTests(unittest.TestCase):
-    def run_resolver(self, data, channel='dev', status='200', target='radar_puffin'):
+    def run_resolver(self, data, channel='dev', status='200', target='radar_puffin', debug=False):
         text = SOURCE.read_text()
         function = text.split('resolve_dev_release()\n',1)[1].split('\nset_channel()',1)[0]
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,12 +57,26 @@ resolve_dev_release || exit 1
 printf '%s\\n' "$url" "${DEV_RELEASE_TAG:-}" "${DEV_OTA_SHA256:-}"
 '''
             env=os.environ | dict(TEST_ROOT=tmp,TEST_CHANNEL=channel,TEST_STATUS=status,TEST_BB=shutil.which('busybox') or '/bin/busybox')
+            keys=root/'debug-root-keys'
+            if debug:
+                keys.write_text('ssh-ed25519 AAAA test\n')
+            env['DEBUG_IMAGE_KEYS']=str(keys)
             return subprocess.run(['sh','-c',script],env=env,text=True,capture_output=True)
 
     def test_resolves_single_immutable_release(self):
         result=self.run_resolver((TAG+'\n'+'d'*64+'\n').encode())
         self.assertEqual(result.returncode,0,result.stderr+result.stdout)
         self.assertIn('/download/'+TAG+'/libreecho-'+TAG+'.ota.tar',result.stdout)
+
+    def test_debug_image_reads_its_own_pointer(self):
+        # A debug image never reads the normal dev pointer, and a normal image
+        # never reads the debug one.
+        for debug, channel in ((False, 'radar-puffin-dev-channel'), (True, 'radar-puffin-dev-debug-channel')):
+            result = self.run_resolver((TAG + '\n' + SHA256 + '\n').encode(), debug=debug)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            requested = [l for l in result.stderr.splitlines() if 'release-pointer-v3.txt' in l]
+            self.assertEqual(len(requested), 1, result.stderr)
+            self.assertTrue(requested[0].endswith(f'/download/{channel}/release-pointer-v3.txt'), requested)
 
     def test_discovery_namespace_follows_image_target(self):
         # Product publishes one combined radar-puffin-* release for every
