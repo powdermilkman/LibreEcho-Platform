@@ -2606,8 +2606,12 @@ static void scen_finish(const char *base)
     }
     (void)finish_child(pid, ev, ctl);
     check(load_log(root) == 0, "finish: engine log missing");
-    check(g_log.audit_denied == 0u,
+    /* Sendspin audio now drives the music visualizer, whose LED socket
+     * connect is the one denial allowed; no external open() may be reached. */
+    check(count_audit_kind(1u) == 0,
           "finish: the loop reached an external /sys /dev /run /data path");
+    check(count_audit_kind(2u) >= 1,
+          "finish: the music visualizer never ran for Sendspin audio");
     check(count_tag(T_PCM_OPEN) == 1 && count_tag(T_PCM_CLOSE) == 1,
           "finish: PCM did not open/close once");
     check(count_tag(T_PCM_WIDE_REJECT) == 1 && count_tag(T_PCM_WIDE_OPEN) == 0,
@@ -3146,7 +3150,9 @@ static void scen_notiming(const char *base)
     }
     (void)finish_child(pid, ev, ctl);
     check(load_log(root) == 0, "notiming: engine log missing");
-    check(g_log.audit_denied == 0u,
+    /* Sendspin audio now drives the music visualizer, whose LED socket
+     * connect is the one denial allowed; no external open() may be reached. */
+    check(count_audit_kind(1u) == 0,
           "notiming: the loop reached an external /sys /dev /run /data path");
     writes = count_tag(T_PCM_WRITE);
     check(writes >= 1,
@@ -3295,7 +3301,9 @@ static void scen_queryfail(const char *base)
     }
     (void)finish_child(pid, ev, ctl);
     check(load_log(root) == 0, "queryfail: engine log missing");
-    check(g_log.audit_denied == 0u,
+    /* Sendspin audio now drives the music visualizer, whose LED socket
+     * connect is the one denial allowed; no external open() may be reached. */
+    check(count_audit_kind(1u) == 0,
           "queryfail: the loop reached an external /sys /dev /run /data path");
     writes = count_tag(T_PCM_WRITE);
     check(writes >= 1, "queryfail: no PCM period was written");
@@ -3364,7 +3372,9 @@ static void scen_wide_finish(const char *base)
     }
     (void)finish_child(pid, ev, ctl);
     check(load_log(root) == 0, "widefinish: engine log missing");
-    check(g_log.audit_denied == 0u,
+    /* Sendspin audio now drives the music visualizer, whose LED socket
+     * connect is the one denial allowed; no external open() may be reached. */
+    check(count_audit_kind(1u) == 0,
           "widefinish: the loop reached an external /sys /dev /run /data path");
     check(count_tag(T_PCM_WIDE_REJECT) == 0 && count_tag(T_PCM_WIDE_OPEN) == 1,
           "widefinish: the PCM was not opened S32_LE exactly once");
@@ -3493,7 +3503,9 @@ static void scen_throughput(const char *base)
     }
     (void)finish_child(pid, ev, ctl);
     check(load_log(root) == 0, "throughput: engine log missing");
-    check(g_log.audit_denied == 0u,
+    /* Sendspin audio now drives the music visualizer, whose LED socket
+     * connect is the one denial allowed; no external open() may be reached. */
+    check(count_audit_kind(1u) == 0,
           "throughput: the loop reached an external /sys /dev /run /data path");
 }
 
@@ -3545,7 +3557,9 @@ static void scen_rtstart(const char *base)
         fprintf(stderr, "rtstart: %u underrun(s)\n", (unsigned)g_log.rt_underruns);
     check(g_log.rt_underruns == 0u,
           "rtstart: a fed Sendspin session let the S32 ring run dry after start");
-    check(g_log.audit_denied == 0u,
+    /* Sendspin audio now drives the music visualizer, whose LED socket
+     * connect is the one denial allowed; no external open() may be reached. */
+    check(count_audit_kind(1u) == 0,
           "rtstart: the loop reached an external /sys /dev /run /data path");
 }
 
