@@ -43,9 +43,11 @@ class BootctlStoreModeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.work.cleanup()
 
-    def status(self, names, wrappers=False):
+    def status(self, names, wrappers=False, target=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            if target is not None:
+                (root / 'target').write_text(target)
             records = {8: ('misc', 1025), 9: ('persist', 32768),
                        10: (names[0], 32768), 11: (names[1], 32768), 16: ('userdata', 2153472)}
             if wrappers:
@@ -66,6 +68,26 @@ class BootctlStoreModeTests(unittest.TestCase):
         self.assertEqual(status['slot_a_image'], '/dev/mmcblk0p10')
         self.assertEqual(status['slot_b_image'], '/dev/mmcblk0p10')
         self.assertEqual(status['backup_image'], '/dev/mmcblk0p11')
+
+    def test_pinned_biscuit_image_keeps_fixed_a(self):
+        status = self.status(('boot_a', 'boot_b'),
+                             target='target_id=biscuit\nrelease_slug=biscuit\n')
+        self.assertEqual(status['boot_store_mode'], 'fixed-a')
+        self.assertEqual(status['slot_b_image'], '/dev/mmcblk0p10')
+
+    def test_pinned_radar_image_uses_slotted_stores(self):
+        # Measured on a Gen 2 Echo (pinned chain): LK follows the BCB, so
+        # selecting slot b boots boot_b. Writing boot_a there booted the
+        # backup copy of the previous image instead of the update.
+        status = self.status(('boot_a', 'boot_b'),
+                             target='target_id=radar_puffin\nrelease_slug=radar-puffin\n')
+        self.assertEqual(status['boot_layout'], 'pinned')
+        self.assertEqual(status['boot_store_mode'], 'slotted')
+        self.assertEqual(status['slot_a_image'], '/dev/mmcblk0p10')
+        self.assertEqual(status['slot_b_image'], '/dev/mmcblk0p11')
+        self.assertEqual(status['wrapper_a'], '-')
+        self.assertEqual(status['wrapper_b'], '-')
+        self.assertNotIn('backup_image', status)
 
     def test_amonet_layout_keeps_slotted_stores(self):
         status = self.status(('boot_a_x', 'boot_b_x'), wrappers=True)
