@@ -1049,14 +1049,30 @@ static int source_period_ready(const struct source_bus *source);
  * unity gain, ahead of sender volume, master volume, speaker EQ and limiting,
  * so the features describe the programme rather than the playback level.  A
  * bus at zero gain is left out so a muted sender does not animate the LEDs.
+ * Sendspin (Music Assistant) audio does not use a bus: its frames staged for
+ * this period through the framed sink are summed in the same way.
  */
+static void music_analysis_add(int16_t *analysis, const int16_t *samples,
+			       size_t count)
+{
+	size_t sample;
+
+	for (sample = 0; sample < count; ++sample) {
+		int32_t sum = (int32_t)analysis[sample] + samples[sample];
+
+		analysis[sample] = (int16_t)(sum > 32767 ? 32767 :
+					     sum < -32768 ? -32768 : sum);
+	}
+}
+
 static void music_analysis_period(const struct source_bus *sources,
+				  const int16_t *sendspin,
+				  size_t sendspin_frames,
 				  int16_t *analysis)
 {
 	static const unsigned int music_sources[] = {
 		SOURCE_MEDIA, SOURCE_AIRPLAY
 	};
-	size_t sample;
 	unsigned int i;
 
 	memset(analysis, 0, PERIOD_SIZE * INPUT_CHANNELS * sizeof(*analysis));
@@ -1067,25 +1083,29 @@ static void music_analysis_period(const struct source_bus *sources,
 		    (music_sources[i] == SOURCE_AIRPLAY &&
 		     source->airplay_volume_missing))
 			continue;
-		for (sample = 0; sample < PERIOD_SIZE * INPUT_CHANNELS; ++sample) {
-			int32_t sum = (int32_t)analysis[sample] +
-				source->samples[sample];
-
-			analysis[sample] = (int16_t)(sum > 32767 ? 32767 :
-						     sum < -32768 ? -32768 : sum);
-		}
+		music_analysis_add(analysis, source->samples,
+				   PERIOD_SIZE * INPUT_CHANNELS);
 	}
+	/* The Sendspin stage is OUTPUT_CHANNELS interleaved, the same layout. */
+	if (sendspin && sendspin_frames)
+		music_analysis_add(analysis, sendspin,
+				   (sendspin_frames < PERIOD_SIZE ?
+				    sendspin_frames : PERIOD_SIZE) *
+				   OUTPUT_CHANNELS);
 }
 
 static void process_music_visualizer(struct music_visualizer *visualizer,
-				     const struct source_bus *sources)
+				     const struct source_bus *sources,
+				     const int16_t *sendspin,
+				     size_t sendspin_frames)
 {
 	unsigned int band;
 	int audible = 0;
 
 	if (higher_priority_active(sources) ||
 	    (sources[SOURCE_MEDIA].received == 0 &&
-	     sources[SOURCE_AIRPLAY].received == 0)) {
+	     sources[SOURCE_AIRPLAY].received == 0 &&
+	     sendspin_frames == 0)) {
 		stop_music_visualizer(visualizer);
 		return;
 	}
@@ -1099,7 +1119,8 @@ static void process_music_visualizer(struct music_visualizer *visualizer,
 	 */
 	(void)music_feature_transport_begin_tick(&visualizer->transport,
 						 music_visualizer_seed);
-	music_analysis_period(sources, visualizer->analysis);
+	music_analysis_period(sources, sendspin, sendspin_frames,
+			      visualizer->analysis);
 	audio_visualizer_process_features(&visualizer->analyzer,
 					  visualizer->analysis,
 					  PERIOD_SIZE, INPUT_CHANNELS,
@@ -3342,7 +3363,8 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 					      &visualizer, &status);
 			continue;
 		}
-		process_music_visualizer(&visualizer, sources);
+		process_music_visualizer(&visualizer, sources, g_sendspin.stage,
+					 g_sendspin.stage_frames);
 		consume_period(sources);
 		g_output_start_due_ns = 0;
 		airplay_delay_publish(pcm, sources);
@@ -3437,7 +3459,8 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 				}
 			}
 			SENDSPIN_TRACE("period");
-			process_music_visualizer(&visualizer, sources);
+			process_music_visualizer(&visualizer, sources, g_sendspin.stage,
+					 g_sendspin.stage_frames);
 			consume_period(sources);
 			airplay_delay_publish(pcm, sources);
 		}
