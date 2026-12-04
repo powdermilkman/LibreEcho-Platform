@@ -193,6 +193,25 @@ static int validate_layout(void)
     return -1;
 }
 
+/* Which store LK loads on the pinned chain depends on the device. On Biscuit
+ * (issue #231) LK always loads boot_a and the BCB only picks the reported
+ * suffix. On Radar (measured 2026-12-04 on a Gen 2 Echo with different images
+ * in boot_a/boot_b) LK follows the BCB: selecting slot b booted boot_b. Only an
+ * image that names itself radar_puffin uses the slotted stores; anything else
+ * keeps the fixed-a contract it has always had. */
+static int pinned_chain_follows_bcb(void)
+{
+    char text[512];
+    char *line;
+
+    if (read_text("/etc/libreecho/target", text, sizeof(text)))
+        return 0;
+    for (line = strtok(text, "\n"); line; line = strtok(NULL, "\n"))
+        if (!strcmp(line, "target_id=radar_puffin"))
+            return 1;
+    return 0;
+}
+
 static int bcb_valid(const uint8_t *bcb)
 {
     if (bcb[0] != 0 || memcmp(bcb + 1, "ABB", 3) || bcb[4] != 1)
@@ -277,11 +296,11 @@ static void print_status(const uint8_t *bcb, int running_slot)
     printf("slot_b_priority=%u\nslot_b_tries=%u\nslot_b_success=%u\n",
            slot_priority(bcb, 1), slot_tries(bcb, 1), slot_success(bcb, 1));
     printf("boot_layout=%s\n", boot_layout);
-    if (!strcmp(boot_layout, "pinned")) {
-        /* Measured on the pinned chain (issue #231): LK always loads boot_a and
-         * the BCB only chooses the slot suffix it reports and the tries
-         * accounting. Both slots therefore execute the boot_a store; boot_b
-         * is only a recovery copy of the previously running image. */
+    if (!strcmp(boot_layout, "pinned") && !pinned_chain_follows_bcb()) {
+        /* Measured on the pinned Biscuit chain (issue #231): LK always loads
+         * boot_a and the BCB only chooses the slot suffix it reports and the
+         * tries accounting. Both slots therefore execute the boot_a store;
+         * boot_b is only a recovery copy of the previously running image. */
         printf("boot_store_mode=fixed-a\n");
         printf("slot_a_image=/dev/mmcblk0p10\n");
         printf("slot_b_image=/dev/mmcblk0p10\n");
@@ -292,7 +311,10 @@ static void print_status(const uint8_t *bcb, int running_slot)
         printf("boot_store_mode=slotted\n");
         printf("slot_a_image=/dev/mmcblk0p10\n");
         printf("slot_b_image=/dev/mmcblk0p11\n");
-        printf("wrapper_a=/dev/mmcblk0p17\nwrapper_b=/dev/mmcblk0p18\n");
+        if (!strcmp(boot_layout, "pinned"))
+            printf("wrapper_a=-\nwrapper_b=-\n");
+        else
+            printf("wrapper_a=/dev/mmcblk0p17\nwrapper_b=/dev/mmcblk0p18\n");
     }
 }
 

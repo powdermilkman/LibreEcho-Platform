@@ -24,6 +24,10 @@ static int fixture_open(const char *path, int flags, ...)
 {
     char mapped[1024];
     const char *prefix = "/sys/class/block";
+    if (!strcmp(path, "/etc/libreecho/target") && flags == (O_RDONLY | O_CLOEXEC)) {
+        snprintf(mapped, sizeof(mapped), "%s/target", fixture_root);
+        return open(mapped, O_RDONLY | O_CLOEXEC);
+    }
     if (strncmp(path, prefix, strlen(prefix)) || flags != (O_RDONLY | O_CLOEXEC))
         return -1;
     snprintf(mapped, sizeof(mapped), "%s%s", fixture_root, path + strlen(prefix));
