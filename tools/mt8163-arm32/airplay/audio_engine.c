@@ -2081,6 +2081,24 @@ static unsigned int ready_activity_mask(const struct source_bus *sources)
 }
 
 /*
+ * What the AEC reference packet says is playing.  Sendspin (Music
+ * Assistant) audio reaches the engine through the framed sink, not a media
+ * bus, so the bus mask alone said nothing played: waked then treated the
+ * reference as idle, skipped echo cancellation and fed the wake word raw
+ * music (on a real Echo it only answered when shouted at).  A period with
+ * staged Sendspin frames counts as media.
+ */
+static unsigned int reference_activity_mask(const struct source_bus *sources,
+					    size_t sendspin_frames)
+{
+	unsigned int mask = ready_activity_mask(sources);
+
+	if (sendspin_frames > 0u)
+		mask |= PLAYBACK_BUS_MEDIA;
+	return mask;
+}
+
+/*
  * Music AVL state (music_avl.h).  The boost is measured and smoothed once per
  * period, then ramped across the period's frames and applied to the media
  * buses only; system, announcement and alarm audio are never levelled.
@@ -2964,7 +2982,8 @@ static int prepare_initial_period(struct source_bus *sources, const char *root,
 	render_period(sources, g_sendspin.stage, g_sendspin.stage_frames, output,
 		      dynamics, speaker, *master_gain, master_gain);
 	if (activity_mask)
-		*activity_mask = ready_activity_mask(sources);
+		*activity_mask = reference_activity_mask(
+			sources, g_sendspin.stage_frames);
 	return 1;
 }
 
@@ -3416,10 +3435,13 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 					&g_sendspin, pcm, output, PERIOD_SIZE,
 					g_sendspin.stage_frames,
 					g_sendspin.first_frame, &reference,
-					ready_activity_mask(sources));
+					reference_activity_mask(
+						sources, g_sendspin.stage_frames));
 			else
 				wrote = write_period(pcm, output, &reference,
-						     ready_activity_mask(sources));
+						     reference_activity_mask(
+							     sources,
+							     g_sendspin.stage_frames));
 			if (wrote < 0) {
 				fprintf(stderr,
 					"audio-engine: PCM write failed: %s\n",
