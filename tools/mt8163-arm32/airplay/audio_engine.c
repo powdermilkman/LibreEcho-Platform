@@ -79,6 +79,20 @@
 #define WIDE_PERIOD_SIZE 1024U
 #define WIDE_PERIOD_COUNT 3U
 #define AMP_SETTLE_US 30000U
+/* Poll slice of the bounded end-of-session drain; see drain_output_pcm(). */
+#define OUTPUT_DRAIN_SLICE_US 5000U
+/*
+ * Silent lead-in queued ahead of the first period when an output starts for
+ * local audio (a cue from idle).  The DMA starts with the first write, but the
+ * DAC mute is released only after the codec verify and the unmute ioctl, and
+ * the loop then spends about 35 ms (visualizer, FIFO tick) before it can queue
+ * a cue's sub-period remainder.  A cue of one period plus a short tail lost
+ * its last ~15 ms because that remainder reached a ring that had already run
+ * dry (pcm_writei failed, the DAC was muted), and the cut-off left a stale
+ * burst of the cue's end that replayed at the next start.  The lead gives the
+ * ring 21 ms of runway and has the DAC unmuted before the cue's first sample.
+ */
+#define OUTPUT_CUE_LEAD_FRAMES 1024U
 #define SOURCE_COUNT 5U
 #define SOURCE_IDLE_PERIODS 8U
 #define AIRPLAY_ACK_GRACE_READS 24U
@@ -3155,6 +3169,111 @@ static struct pcm *open_output_pcm(unsigned int card, unsigned int device,
 	return pcm_open(card, device, OUTPUT_PCM_FLAGS, s16);
 }
 
+/*
+ * Play a producer's sub-period remainder before the session closes.
+ *
+ * A cue that is not a whole number of periods leaves its fade-out in the
+ * source ring, where period_ready() can never select it; at teardown it was
+ * simply discarded.  Pad that tail with silence to one period, render and
+ * write it, then consume it so the next session starts clean.  Only whole
+ * input frames are kept: a torn trailing sample cannot be completed.
+ */
+static int play_partial_tail(struct source_bus *sources, struct pcm *pcm,
+			     int16_t *output, struct puffin_dynamics *dynamics,
+			     struct speaker_dsp *speaker,
+			     struct le_aec_reference_sender *reference,
+			     int master, int32_t *master_gain)
+{
+	const size_t frame_bytes = INPUT_CHANNELS * sizeof(int16_t);
+	const size_t period_bytes = PERIOD_SIZE * frame_bytes;
+	unsigned int i;
+	int pending = 0;
+
+	for (i = 0; i < SOURCE_COUNT; ++i) {
+		struct source_bus *source = &sources[i];
+		size_t tail;
+
+		if (i == SOURCE_AIRPLAY && source->airplay_volume_missing)
+			continue;
+		if (source->received == 0 || source->received >= period_bytes)
+			continue;
+		tail = source->received - source->received % frame_bytes;
+		if (tail == 0) {
+			source->received = 0;
+			continue;
+		}
+		memset((unsigned char *)source->samples + tail, 0,
+		       period_bytes - tail);
+		source->received = period_bytes;
+		pending = 1;
+	}
+	if (!pending)
+		return 0;
+	avl_master_percent = master;
+	speaker_dsp_set_volume(speaker, speaker_volume_percent(sources, master));
+	if (biscuit_chain)
+		biscuit_dsp_set_volume(biscuit_chain,
+			speaker_volume_percent(sources, master));
+	(void)sendspin_stage(&g_sendspin);
+	render_period(sources, g_sendspin.stage, g_sendspin.stage_frames, output,
+		      dynamics, speaker, logical_master_gain(master), master_gain);
+	if (write_period(pcm, output, reference,
+			 ready_activity_mask(sources)) < 0) {
+		fprintf(stderr, "audio-engine: PCM tail write failed: %s\n",
+			pcm_get_error(pcm));
+		return -1;
+	}
+	consume_period(sources);
+	return 1;
+}
+
+/*
+ * Let the already-queued PCM play out before the DAC is muted and the route
+ * is changed.  Muting at the first empty producer read discarded the ring's
+ * last periods, which is what truncated an isolated cue; the wait is bounded
+ * by the ring's duration plus one period so a stalled DMA cannot hang the
+ * teardown.  pcm_get_htimestamp() reports the ring's free frames.
+ */
+static void drain_output_pcm(struct pcm *pcm)
+{
+	unsigned int buffer_frames;
+	long long budget_us;
+	long long waited_us = 0;
+
+	if (!pcm || !pcm_is_ready(pcm))
+		return;
+	buffer_frames = pcm_get_buffer_size(pcm);
+	if (buffer_frames == 0)
+		return;
+	budget_us = ((long long)buffer_frames + PERIOD_SIZE) * 1000000LL /
+		    DEFAULT_RATE;
+	while (waited_us < budget_us) {
+		struct timespec stamp;
+		unsigned int avail = 0;
+
+		if (pcm_get_htimestamp(pcm, &avail, &stamp) != 0 ||
+		    avail >= buffer_frames)
+			break;
+		usleep(OUTPUT_DRAIN_SLICE_US);
+		waited_us += OUTPUT_DRAIN_SLICE_US;
+	}
+}
+
+/* All-zero frames for the cue lead-in, large enough for either sample format. */
+static const int32_t output_lead_silence[OUTPUT_CUE_LEAD_FRAMES * OUTPUT_CHANNELS];
+
+/* Local audio (cues, announcements, alarms, media FIFO) gets the silent
+ * lead-in.  AirPlay and Sendspin start exactly at the first period: the
+ * AirPlay delay model and the Sendspin timing model count frames from the DMA
+ * start, so a lead would shift them. */
+static int cue_lead_wanted(const struct source_bus *sources, const char *root)
+{
+	return !g_sendspin.have_generation && !sendspin_live(&g_sendspin) &&
+	       !sendspin_held(&g_sendspin) &&
+	       !source_period_ready(&sources[SOURCE_AIRPLAY]) &&
+	       !airplay_is_active(root);
+}
+
 static int run_engine(const char *root, unsigned int card, unsigned int device)
 {
 	struct pcm_config config = {
@@ -3381,6 +3500,7 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 		}
 		/* The codec stays at its safe fixed reference; software owns gain. */
 		int playback_start_failed = 0;
+		int lead_used = 0;
 		SENDSPIN_TRACE("s-opened");
 		airplay_delay_publish(NULL, sources);
 
@@ -3400,9 +3520,25 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 			if (!playback_start_failed) {
 				/* Queue the first period only after amp settle.  The PCM starts
 				 * muted, and unmute follows this write. */
-				int started;
+				int started = 0;
+				int unmuted = 0;
 
-				if (g_sendspin.have_generation)
+				if (cue_lead_wanted(sources, root)) {
+					/* Silence runs the DMA while the codec is verified
+					 * and the DAC unmuted; the cue follows, whole. */
+					lead_used = 1;
+					if (pcm_writei(pcm, output_lead_silence,
+						       OUTPUT_CUE_LEAD_FRAMES) !=
+					    (int)OUTPUT_CUE_LEAD_FRAMES ||
+					    verify_codec_reference(card) < 0 ||
+					    unmute_output_controls(card) < 0)
+						started = -1;
+					unmuted = 1;
+					SENDSPIN_TRACE("s-lead");
+				}
+				if (started < 0)
+					started = -1;
+				else if (g_sendspin.have_generation)
 					started = sendspin_write_and_account(
 						&g_sendspin, pcm, output, PERIOD_SIZE,
 						g_sendspin.stage_frames,
@@ -3412,8 +3548,9 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 					started = write_period(pcm, output, &reference,
 							       first_activity);
 				SENDSPIN_TRACE("s-written");
-				if (started < 0 || verify_codec_reference(card) < 0 ||
-				    unmute_output_controls(card) < 0)
+				if (started < 0 ||
+				    (!unmuted && (verify_codec_reference(card) < 0 ||
+						  unmute_output_controls(card) < 0)))
 					playback_start_failed = 1;
 				SENDSPIN_TRACE("s-unmuted");
 			}
@@ -3434,7 +3571,10 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 		consume_period(sources);
 		g_output_start_due_ns = 0;
 		airplay_delay_publish(pcm, sources);
-		output_start_measured(start_began_ns);
+		/* The lead is queued ahead of the first period: it would skew the
+		 * measured start of the AirPlay delay model, which never has one. */
+		if (!lead_used)
+			output_start_measured(start_began_ns);
 
 		while (!stopping && sources_active(sources)) {
 			/* A live Sendspin generation paces every period itself
@@ -3536,6 +3676,18 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 		g_output_start_due_ns = 0;
 		airplay_delay_publish(NULL, sources);
 		SENDSPIN_TRACE("close");
+		/* Play the queued ring out before the DAC mute and route change
+		 * below cut it off: flush the producer's sub-period remainder,
+		 * then wait for the PCM to drain.  A Sendspin generation owns
+		 * its own pacing and stays out of the legacy tail path. */
+		if (!stopping && !g_sendspin.have_generation &&
+		    !sendspin_live(&g_sendspin) && !sendspin_held(&g_sendspin))
+			(void)play_partial_tail(sources, pcm, output, &dynamics,
+						&speaker, &reference,
+						logical_master_volume(root),
+						&master_gain);
+		if (!stopping)
+			drain_output_pcm(pcm);
 		clear_source_activity(sources, &announcement_led_active,
 				      &visualizer, &status);
 		sendspin_close_timing(&g_sendspin);

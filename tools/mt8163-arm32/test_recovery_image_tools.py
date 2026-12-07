@@ -1362,10 +1362,16 @@ class SourceTests(unittest.TestCase):
         source = engine.read_text()
         self.assertIn("#define PERIOD_SIZE 2048U", source)
         self.assertIn(".start_threshold = 1U", source)
-        # The first period is queued after amp power-up and before unmute, on
-        # both the legacy path and the Sendspin-accounted path.
+        # DMA starts after amp power-up and before unmute on every path. A
+        # start for local audio queues a silent lead-in first (Platform#325),
+        # so its unmute follows the lead-in write; AirPlay and Sendspin starts
+        # queue the first period before the later, non-lead unmute.
         power_amp = source.index("power_output_controls(card)")
-        unmute = source.index("unmute_output_controls(card)")
+        lead_write = source.index("pcm_writei(pcm, output_lead_silence,")
+        lead_unmute = source.index("unmute_output_controls(card)")
+        self.assertLess(power_amp, lead_write)
+        self.assertLess(lead_write, lead_unmute)
+        unmute = source.rindex("unmute_output_controls(card)")
         for first_write_call in ("started = write_period(pcm, output, &reference,",
                                  "started = sendspin_write_and_account("):
             first_write = source.index(first_write_call)
@@ -1840,6 +1846,25 @@ class VendorAssetContractTests(unittest.TestCase):
             self.assertNotIn("DATA_CLEANUP_TOLERATED", result.stderr)
             for name in names:
                 self.assertTrue((update / name).exists(), name)
+
+    def test_data_cleanup_keeps_failure_logs_for_the_rollback(self) -> None:
+        """#394: the logs reconcile preserves must outlive the next boot."""
+        cleanup = TOOLS_DIR / "initramfs/libreecho-data-cleanup"
+        with tempfile.TemporaryDirectory() as temporary:
+            data_root = Path(temporary) / "data"
+            logs = data_root / "libreecho/logs"
+            logs.mkdir(parents=True)
+            (logs / "reconcile-failure.log").write_text("evidence\n")
+            result = subprocess.run(
+                ["/bin/sh", str(cleanup)],
+                env={**os.environ, "LIBREECHO_DATA_TEST_MODE": "1",
+                     "DATA_ROOT": str(data_root)},
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("DATA_CLEANUP_REMOVED=libreecho/logs", result.stdout)
+            self.assertNotIn("DATA_CLEANUP_TOLERATED=libreecho/logs", result.stderr)
+            self.assertEqual((logs / "reconcile-failure.log").read_text(), "evidence\n")
 
     def test_data_contract_keeps_owner_local_services(self) -> None:
         """#170: /data/libreecho/local is the owner's; never cleaned or fatal."""

@@ -2408,6 +2408,22 @@ static int index_tag(uint32_t tag, int occurrence)
     return -1;
 }
 
+/* The n-th PCM write that carries programme (a silent cue lead-in is skipped). */
+static int index_programme_write(int occurrence)
+{
+    uint32_t i;
+    int c = 0;
+
+    for (i = 0; i < g_log.count; ++i) {
+        if (g_log.ev[i].tag == T_PCM_WRITE && g_log.ev[i].c != 0u) {
+            if (c == occurrence)
+                return (int)i;
+            c += 1;
+        }
+    }
+    return -1;
+}
+
 static int count_mix(uint32_t name, uint32_t code)
 {
     uint32_t i;
@@ -2704,7 +2720,7 @@ static void scen_legacy(const char *base)
     check(load_log(root) == 0, "legacy: engine log missing");
     check(count_tag(T_PCM_WRITE) >= 1, "legacy: no PCM period written");
     {
-        int w = index_tag(T_PCM_WRITE, 0);
+        int w = index_programme_write(0);
         n_first = w >= 0 ? (int)(g_log.ev[w].c & 0xffffu) : -1;
         n_second = w >= 0 ? (int)(g_log.ev[w].c >> 16) : -1;
         check(n_first > 0 && n_second > 0,
@@ -3030,6 +3046,82 @@ static void scen_media(const char *base)
           "media: PCM did not open/close once");
     check(count_mix(C_CHCFG, 2u) >= 1,
           "media: stereo board channel config was not selected");
+}
+
+/* Scenario: an isolated cue that is not a whole number of periods.  The
+ * producer's sub-period remainder must be padded, rendered and written
+ * before the session's DAC mute; it used to be discarded at teardown, which
+ * cut the end of every short cue. */
+static void scen_media_tail(const char *base)
+{
+    char root[600];
+    pid_t pid;
+    int ev, ctl, i;
+    int16_t pattern[PERIOD_SIZE * LE_AUDIO_SINK_OUTPUT_CHANNELS];
+    const size_t tail_frames = 1000u;   /* < PERIOD_SIZE / 2 */
+    int full, tail, mute;
+    uint32_t k;
+
+    make_root(base, "mediatail", root, sizeof(root));
+    for (i = 0; i < (int)(PERIOD_SIZE * LE_AUDIO_SINK_OUTPUT_CHANNELS); ++i) {
+        unsigned int frame =
+            (unsigned int)i / LE_AUDIO_SINK_OUTPUT_CHANNELS;
+        double phase = 2.0 * 3.14159265358979323846 * 500.0 *
+            (double)frame / 48000.0;
+
+        pattern[i] = (int16_t)lround(-12000.0 * sin(phase));
+    }
+    if (spawn(root, SCEN_MEDIA, &pid, &ev, &ctl) != 0) {
+        check(0, "mediatail: spawn failed");
+        return;
+    }
+    check(write_fifo_period(root, "media.pcm", pattern, PERIOD_SIZE) == 0 &&
+          write_fifo_period(root, "media.pcm", pattern, tail_frames) == 0,
+          "mediatail: media.pcm writes failed");
+    check(wait_event(ev, 'C', 8000) == 0,
+          "mediatail: PCM was not closed after the short cue");
+    (void)finish_child(pid, ev, ctl);
+    check(load_log(root) == 0, "mediatail: engine log missing");
+    check(count_tag(T_PCM_OPEN) == 1 && count_tag(T_PCM_CLOSE) == 1,
+          "mediatail: PCM did not open/close once");
+    full = index_programme_write(0);
+    tail = index_programme_write(1);
+    check(full >= 0, "mediatail: the whole period was not written");
+    check(tail > full,
+          "mediatail: the sub-period remainder was discarded, not written");
+    if (tail > full)
+        check((g_log.ev[tail].c & 0xffffu) > 0u,
+              "mediatail: the padded tail period carries no programme");
+    /* The remainder is written before the session mutes the DAC. */
+    mute = -1;
+    for (k = (uint32_t)(full > 0 ? full : 0); k < g_log.count; ++k)
+        if (g_log.ev[k].tag == T_MIX_ENUM && g_log.ev[k].a == C_MUTE &&
+            g_log.ev[k].b == 1u) {
+            mute = (int)k;
+            break;
+        }
+    check(mute > tail && tail > full,
+          "mediatail: the DAC was muted before the cue's tail was written");
+    /* A cue from idle must not start into the muted DAC: the silent lead-in
+     * runs the DMA while the codec is verified and the DAC unmuted, so the
+     * unmute lands before the cue's first sample (and the ring has runway for
+     * the sub-period remainder queued after the start stall). */
+    {
+        int lead = index_tag(T_PCM_WRITE, 0);
+        int unmute = -1;
+
+        for (k = 0; k < g_log.count; ++k)
+            if (g_log.ev[k].tag == T_MIX_ENUM && g_log.ev[k].a == C_MUTE &&
+                g_log.ev[k].b == 0u) {
+                unmute = (int)k;
+                break;
+            }
+        check(lead >= 0 && lead < full && g_log.ev[lead].c == 0u &&
+              g_log.ev[lead].a >= 480u,
+              "mediatail: the cue from idle had no silent lead-in before its first period");
+        check(unmute > lead && unmute < full,
+              "mediatail: the DAC was not unmuted before the cue's first programme period");
+    }
 }
 
 /* Scenario 9: the PCM cannot be opened at all.  The loop must attempt the
@@ -3647,6 +3739,7 @@ static const struct loop_scenario g_loop_scenarios[] = {
     { "prepfail", scen_prepfail },
     { "stop", scen_stop },
     { "media", scen_media },
+    { "mediatail", scen_media_tail },
     { "pcmfail", scen_pcmfail },
     { "notiming", scen_notiming },
     { "notiminglegacy", scen_notiming_legacy },
