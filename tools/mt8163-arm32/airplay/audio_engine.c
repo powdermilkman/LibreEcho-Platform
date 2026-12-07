@@ -3275,6 +3275,209 @@ static int cue_lead_wanted(const struct source_bus *sources, const char *root)
 	       !airplay_is_active(root);
 }
 
+/*
+ * Warm output standby.  Starting the output from closed (arm, open, codec
+ * prepare, verify, amp power) takes 1.43-1.51 s on the Radar and the Dot
+ * (OUTPUT_START_DEFAULT_NS), so a voice tone asked for at the wake word was
+ * heard well after it, in the middle of the request, and every reply and
+ * Sendspin start paid the same second and a half.  Instead of closing when the
+ * last source goes quiet, the engine keeps the PCM running on silence with
+ * the amplifier powered and the DAC muted (MFP Gpio Mute), and the next sound
+ * only has to unmute and queue behind at most the ring of silence ahead of it
+ * (about 43-85 ms).
+ *
+ * <bus-root>/output.standby_s sets how long the output stays warm after the
+ * last sound, in seconds: absent or invalid means always, 0 restores the old
+ * close-at-idle behaviour.  It is read when standby begins and about once a
+ * second during it, so it can be changed on a running device.
+ *
+ * Silence is rendered through the normal chain for the first
+ * OUTPUT_STANDBY_RENDER_PERIODS, so filter, limiter and duck state settle to
+ * rest exactly as they would after real silence; after that the engine writes
+ * zeros without rendering, which costs almost nothing.  The AEC reference
+ * still gets every period, marked inactive (activity mask 0), so waked never
+ * treats standby as playback.
+ */
+#define OUTPUT_STANDBY_FILE "output.standby_s"
+#define OUTPUT_STANDBY_MAX_S 86400L
+#define OUTPUT_STANDBY_RENDER_PERIODS 8U
+#define OUTPUT_STANDBY_POLL_PERIODS 24U
+
+enum output_standby_result {
+	OUTPUT_STANDBY_CLOSE = 0,   /* standby off or over: close as before */
+	OUTPUT_STANDBY_RESUME = 1,  /* a source has audio: back to the loop */
+	OUTPUT_STANDBY_FAILED = -1, /* PCM or mixer failure: close */
+};
+
+/* Seconds to stay warm; -1 means always. */
+static long output_standby_seconds(const char *root)
+{
+	int value = read_int_file(root, OUTPUT_STANDBY_FILE, 0,
+				  OUTPUT_STANDBY_MAX_S);
+
+	return value < 0 ? -1L : (long)value;
+}
+
+/*
+ * Anything that must leave standby: a whole period, a live or held Sendspin
+ * generation, or a sub-period remainder that stopped growing over one standby
+ * period (a short cue: the loop's tail path pads and plays it).  A remainder
+ * still growing waits one more period, so a cue that arrives in pieces is
+ * not split into padded fragments.  last[] holds each source's fill from the
+ * previous check.
+ */
+static int output_standby_wanted(const struct source_bus *sources,
+				 size_t last[SOURCE_COUNT])
+{
+	unsigned int i;
+	int wanted = 0;
+
+	if (sendspin_live(&g_sendspin) || sendspin_held(&g_sendspin))
+		wanted = 1;
+	for (i = 0; i < SOURCE_COUNT; ++i) {
+		size_t received = sources[i].received;
+
+		if (i == SOURCE_AIRPLAY && sources[i].airplay_volume_missing)
+			received = 0;
+		if (source_period_ready(&sources[i]) ||
+		    (received > 0 && received == last[i]))
+			wanted = 1;
+		last[i] = received;
+	}
+	return wanted;
+}
+
+static int period_is_silent(const int16_t *output)
+{
+	size_t i;
+
+	for (i = 0; i < PERIOD_SIZE * OUTPUT_CHANNELS; ++i)
+		if (output[i] != 0)
+			return 0;
+	return 1;
+}
+
+static int set_output_mute(unsigned int card, int mute)
+{
+	struct mixer *mixer = mixer_open(card);
+	int result = 0;
+
+	if (!mixer)
+		return -1;
+	if (set_enum_control(mixer, "MFP Gpio Mute", mute ? "On" : "Off") < 0)
+		result = -1;
+	mixer_close(mixer);
+	return result;
+}
+
+static int output_standby(struct pcm *pcm, unsigned int card,
+			  struct source_bus *sources, const char *root,
+			  int16_t *output, struct puffin_dynamics *dynamics,
+			  struct speaker_dsp *speaker,
+			  struct le_aec_reference_sender *reference,
+			  int32_t *master_gain)
+{
+	static int logged;
+	long seconds = output_standby_seconds(root);
+	long long until_us;
+	unsigned int periods = 0, ring_frames, muted = 0;
+	unsigned long long silent_frames = 0;
+	size_t last[SOURCE_COUNT] = { 0 };
+
+	if (seconds == 0)
+		return OUTPUT_STANDBY_CLOSE;
+	until_us = seconds > 0 ? sendspin_now_us() + seconds * 1000000LL : 0;
+	ring_frames = pcm_get_buffer_size(pcm);
+	if (!logged) {
+		fprintf(stderr, "audio-engine: output kept warm between sounds "
+			"(%s=%ld)\n", OUTPUT_STANDBY_FILE, seconds);
+		logged = 1;
+	}
+	SENDSPIN_TRACE("standby");
+	while (!stopping) {
+		int master;
+
+		if (poll_sources_ex(sources, 0, 1) < 0 ||
+		    read_sources(sources, root) < 0) {
+			stopping = 1;
+			break;
+		}
+		if (output_standby_wanted(sources, last)) {
+			/* The ring holds only silence: unmuting now is clean,
+			 * and the sound follows it with nothing cut. */
+			if (muted && (verify_codec_reference(card) < 0 ||
+				      set_output_mute(card, 0) < 0)) {
+				fprintf(stderr, "audio-engine: output unmute "
+					"after standby failed\n");
+				return OUTPUT_STANDBY_FAILED;
+			}
+			/* Zeros written without rendering left the duck fade
+			 * where it was; start from the current target, as a
+			 * render with no media would have, so resumed music
+			 * does not open with a blip at the stale level. */
+			apply_duck_settings(root);
+			media_duck_state_q23 = media_duck_target_q15(sources) << 8;
+			media_duck_frame_q15 = media_duck_state_q23 >> 8;
+			SENDSPIN_TRACE("standby-resume");
+			return OUTPUT_STANDBY_RESUME;
+		}
+		if (periods % OUTPUT_STANDBY_POLL_PERIODS ==
+		    OUTPUT_STANDBY_POLL_PERIODS - 1U) {
+			seconds = output_standby_seconds(root);
+			if (seconds == 0)
+				break;
+			if (seconds < 0)
+				until_us = 0;
+			else if (until_us == 0)
+				until_us = sendspin_now_us() +
+					   seconds * 1000000LL;
+		}
+		if (until_us != 0 && sendspin_now_us() >= until_us)
+			break;
+		if (periods < OUTPUT_STANDBY_RENDER_PERIODS) {
+			master = logical_master_volume(root);
+			avl_master_percent = master;
+			speaker_dsp_set_volume(speaker,
+				speaker_volume_percent(sources, master));
+			if (biscuit_chain)
+				biscuit_dsp_set_volume(biscuit_chain,
+					speaker_volume_percent(sources, master));
+			g_sendspin.stage_frames = 0;
+			render_period(sources, g_sendspin.stage, 0, output,
+				      dynamics, speaker,
+				      logical_master_gain(master), master_gain);
+		} else if (periods == OUTPUT_STANDBY_RENDER_PERIODS) {
+			memset(output, 0, PERIOD_SIZE * OUTPUT_CHANNELS *
+					  sizeof(int16_t));
+			memset(wide_samples, 0, sizeof(wide_samples));
+		}
+		airplay_delay_publish(NULL, sources);
+		if (write_period(pcm, output, reference, 0) < 0) {
+			fprintf(stderr, "audio-engine: PCM write in standby "
+				"failed: %s\n", pcm_get_error(pcm));
+			return OUTPUT_STANDBY_FAILED;
+		}
+		++periods;
+		/* A rendered period may still carry the chain's decay tail. */
+		if (periods <= OUTPUT_STANDBY_RENDER_PERIODS &&
+		    !period_is_silent(output))
+			silent_frames = 0;
+		else
+			silent_frames += PERIOD_SIZE;
+		/* Mute only once the last sound has left the ring. */
+		if (!muted && silent_frames >= (unsigned long long)ring_frames +
+						PERIOD_SIZE) {
+			if (set_output_mute(card, 1) < 0) {
+				fprintf(stderr, "audio-engine: output mute in "
+					"standby failed\n");
+				return OUTPUT_STANDBY_FAILED;
+			}
+			muted = 1;
+		}
+	}
+	return OUTPUT_STANDBY_CLOSE;
+}
+
 static int run_engine(const char *root, unsigned int card, unsigned int device)
 {
 	struct pcm_config config = {
@@ -3502,6 +3705,7 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 		/* The codec stays at its safe fixed reference; software owns gain. */
 		int playback_start_failed = 0;
 		int lead_used = 0;
+		int write_failed = 0;
 		SENDSPIN_TRACE("s-opened");
 		airplay_delay_publish(NULL, sources);
 
@@ -3577,6 +3781,7 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 		if (!lead_used)
 			output_start_measured(start_began_ns);
 
+standby_resumed:
 		while (!stopping && sources_active(sources)) {
 			/* A live Sendspin generation paces every period itself
 			 * (period_ready() is true), and the blocking PCM write
@@ -3634,6 +3839,7 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 				fprintf(stderr,
 					"audio-engine: PCM write failed: %s\n",
 					pcm_get_error(pcm));
+				write_failed = 1;
 				break;
 			}
 			if (g_sendspin.have_generation) {
@@ -3687,7 +3893,22 @@ static int run_engine(const char *root, unsigned int card, unsigned int device)
 						&speaker, &reference,
 						logical_master_volume(root),
 						&master_gain);
-		if (!stopping)
+		/* Stay warm (output_standby): the next sound skips the
+		 * second-and-a-half output start. */
+		if (!stopping && !write_failed) {
+			int standby;
+
+			clear_source_activity(sources, &announcement_led_active,
+					      &visualizer, &status);
+			standby = output_standby(pcm, card, sources, root, output,
+						 &dynamics, &speaker, &reference,
+						 &master_gain);
+			if (standby == OUTPUT_STANDBY_RESUME)
+				goto standby_resumed;
+			if (standby == OUTPUT_STANDBY_FAILED)
+				write_failed = 1;
+		}
+		if (!stopping && !write_failed)
 			drain_output_pcm(pcm);
 		clear_source_activity(sources, &announcement_led_active,
 				      &visualizer, &status);

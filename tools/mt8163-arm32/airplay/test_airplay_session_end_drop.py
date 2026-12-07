@@ -164,6 +164,9 @@ class Rig:
         self.root.mkdir()
         fence.compile_fixture(self.root)
         (self.root / "harness.c").write_text(HARNESS)
+        # These cases check the close at the end of a session, so the warm
+        # output standby (output.standby_s, on by default) is off here.
+        (self.root / "output.standby_s").write_text("0\n")
         subprocess.run([CC, "-std=c99", "-Wall", "-Wextra", "-Werror", "-ffunction-sections",
                         "-fdata-sections", "-I", str(self.root), "-I", str(HERE),
                         str(HERE / "audio_sink.c"), str(HERE / "audio_timing.c"),

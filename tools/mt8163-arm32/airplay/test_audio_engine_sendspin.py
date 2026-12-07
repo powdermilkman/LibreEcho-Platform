@@ -1457,6 +1457,8 @@ struct pcm {
 #define SCEN_THROUGHPUT 16
 #define SCEN_IDLEWAKE 17
 #define SCEN_RTSTART 18
+/* Real-time ring with the warm output standby on (output.standby_s). */
+#define SCEN_STANDBY 19
 
 static int g_scen;
 static int g_fail_open;
@@ -1578,7 +1580,8 @@ unsigned int pcm_get_buffer_size(const struct pcm *pcm)
 static int fake_realtime(void)
 {
     static int cached = -1;
-    if (g_scen == SCEN_THROUGHPUT || g_scen == SCEN_RTSTART)
+    if (g_scen == SCEN_THROUGHPUT || g_scen == SCEN_RTSTART ||
+        g_scen == SCEN_STANDBY)
         return 1;
     if (cached < 0)
         cached = getenv("LE_FAKE_PCM_REALTIME") != NULL;
@@ -2488,8 +2491,24 @@ static void checkf(const char *tag, const char *message, int cond)
 static const char *const g_scen_names[] = {
     "", "prime", "finish", "legacy", "epipe", "restart", "mixfail",
     "prepfail", "stop", "media", "pcmfail", "notiming", "notiminglegacy",
-    "queryfail", "widefinish", "wideepipe", "throughput", "idlewake", "rtstart"
+    "queryfail", "widefinish", "wideepipe", "throughput", "idlewake", "rtstart",
+    "standby"
 };
+
+static void write_root_file(const char *root, const char *name,
+                            const char *text)
+{
+    char path[700];
+    int fd;
+
+    (void)snprintf(path, sizeof(path), "%s/%s", root, name);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
+    if (fd >= 0) {
+        ssize_t ignored = write(fd, text, strlen(text));
+        (void)ignored;
+        close(fd);
+    }
+}
 
 static void make_root(const char *base, const char *name, char *out,
                       size_t outlen)
@@ -2508,6 +2527,10 @@ static void make_root(const char *base, const char *name, char *out,
         (void)ignored;
         close(fd);
     }
+    /* The engine keeps its output warm between sounds by default
+     * (output_standby); these scenarios check the close-at-idle session, so
+     * standby is off here and scen_standby turns it on. */
+    write_root_file(out, "output.standby_s", "0\n");
 }
 
 /* Scenario 1: socket OPEN with every legacy FIFO idle -> priming reaches the
@@ -3121,6 +3144,98 @@ static void scen_media_tail(const char *base)
               "mediatail: the cue from idle had no silent lead-in before its first period");
         check(unmute > lead && unmute < full,
               "mediatail: the DAC was not unmuted before the cue's first programme period");
+    }
+}
+
+/* Scenario: warm output standby.  Two short cues with a pause between them
+ * play on one PCM open: after the first cue the engine keeps writing silence,
+ * mutes the DAC only once the cue has left the ring, keeps the amplifier
+ * powered, unmutes before the second cue's first programme period, and closes
+ * (mute, then amp off) only when the standby time runs out. */
+static void scen_standby(const char *base)
+{
+    char root[600];
+    pid_t pid;
+    int ev, ctl, i;
+    int16_t pattern[PERIOD_SIZE * LE_AUDIO_SINK_OUTPUT_CHANNELS];
+    int first, first_tail, second, mute = -1, unmute = -1, amp_off = -1;
+    int zero_between = 0;
+    uint32_t k;
+
+    make_root(base, g_scen_names[SCEN_STANDBY], root, sizeof(root));
+    write_root_file(root, "output.standby_s", "2\n");
+    for (i = 0; i < (int)(PERIOD_SIZE * LE_AUDIO_SINK_OUTPUT_CHANNELS); ++i) {
+        unsigned int frame =
+            (unsigned int)i / LE_AUDIO_SINK_OUTPUT_CHANNELS;
+        double phase = 2.0 * 3.14159265358979323846 * 660.0 *
+            (double)frame / 48000.0;
+
+        pattern[i] = (int16_t)lround(-12000.0 * sin(phase));
+    }
+    if (spawn(root, SCEN_STANDBY, &pid, &ev, &ctl) != 0) {
+        check(0, "standby: spawn failed");
+        return;
+    }
+    check(write_fifo_period(root, "system.pcm", pattern, PERIOD_SIZE) == 0 &&
+          write_fifo_period(root, "system.pcm", pattern, 700u) == 0,
+          "standby: first cue write failed");
+    /* Long enough for the cue to drain and the DAC to mute. */
+    (void)usleep(600000);
+    check(write_fifo_period(root, "system.pcm", pattern, PERIOD_SIZE) == 0,
+          "standby: second cue write failed");
+    check(wait_event(ev, 'C', 8000) == 0,
+          "standby: PCM was not closed when the standby time ran out");
+    (void)finish_child(pid, ev, ctl);
+    check(load_log(root) == 0, "standby: engine log missing");
+    check(count_tag(T_PCM_OPEN) == 1 && count_tag(T_PCM_CLOSE) == 1,
+          "standby: both cues did not play on one PCM open");
+    /* The first cue renders a whole period, its padded remainder and maybe
+     * a filter tail; the second cue is the first programme after the
+     * standby mute. */
+    first = index_programme_write(0);
+    first_tail = -1;
+    second = -1;
+    for (k = first >= 0 ? (uint32_t)first : 0u; k < g_log.count; ++k) {
+        if (g_log.ev[k].tag == T_PCM_WRITE && g_log.ev[k].c != 0u &&
+            mute < 0)
+            first_tail = (int)k;
+        if (g_log.ev[k].tag == T_PCM_WRITE && g_log.ev[k].c == 0u &&
+            mute < 0 && first_tail >= 0)
+            zero_between += 1;
+        if (g_log.ev[k].tag == T_MIX_ENUM && g_log.ev[k].a == C_MUTE &&
+            g_log.ev[k].b == 1u && mute < 0)
+            mute = (int)k;
+        if (g_log.ev[k].tag == T_MIX_ENUM && g_log.ev[k].a == C_MUTE &&
+            g_log.ev[k].b == 0u && mute >= 0 && unmute < 0)
+            unmute = (int)k;
+        if (g_log.ev[k].tag == T_MIX_ENUM && g_log.ev[k].a == C_AMP &&
+            g_log.ev[k].b == 0u && second < 0)
+            amp_off = (int)k;
+        if (g_log.ev[k].tag == T_PCM_WRITE && g_log.ev[k].c != 0u &&
+            mute >= 0 && second < 0)
+            second = (int)k;
+    }
+    check(first >= 0 && first_tail >= first,
+          "standby: the first cue was not written");
+    check(second > mute && mute > first_tail,
+          "standby: the second cue did not play after a standby mute");
+    check(mute > first_tail,
+          "standby: the DAC was not muted while the output waited");
+    check(zero_between >= 2,
+          "standby: the DAC was muted before the first cue left the ring");
+    check(unmute > mute && unmute < second,
+          "standby: the DAC was not unmuted before the second cue");
+    check(amp_off < 0,
+          "standby: the amplifier was powered down between the cues");
+    {
+        int l = -1;
+
+        for (k = 0; k < g_log.count; ++k)
+            if (g_log.ev[k].tag == T_MIX_ENUM)
+                l = (int)k;
+        check(l >= 1 && g_log.ev[l].a == C_AMP && g_log.ev[l].b == 0u &&
+              g_log.ev[l - 1].a == C_MUTE && g_log.ev[l - 1].b == 1u,
+              "standby: teardown was not mute then amp off");
     }
 }
 
@@ -3749,6 +3864,7 @@ static const struct loop_scenario g_loop_scenarios[] = {
     { "throughput", scen_throughput },
     { "idlewake", scen_idlewake },
     { "rtstart", scen_rtstart },
+    { "standby", scen_standby },
 };
 
 int main(int argc, char **argv)
