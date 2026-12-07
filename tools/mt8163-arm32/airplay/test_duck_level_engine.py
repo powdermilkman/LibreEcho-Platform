@@ -17,7 +17,9 @@ engine's own apply_duck_settings() and mix_sources_frame():
 - inside render_period() the duck fades instead of stepping: the full swing
   down takes DUCK_ATTACK_MS and back up DUCK_RELEASE_MS, monotonically and in
   small steps, an alarm fades media to silence, and a period with no media
-  snaps to the target so music never starts mid-fade.
+  snaps to the target so music never starts mid-fade;
+- duck.attack_ms (1..500) and duck.release_ms (10..3000) override the fade
+  times per period; malformed or absent means the compiled ones.
 """
 import subprocess, sys, tempfile
 from pathlib import Path
@@ -251,6 +253,45 @@ int main(int argc, char **argv)
         reset();
         render_period(sources, NULL, 0, out, &dynamics, &speaker, 32768, &master);
         CHECK(media_duck_state_q23 == DUCK_UNITY_Q23, "silence did not snap the duck back to unity");
+
+        /* Fade times from duck.attack_ms / duck.release_ms, read per period. */
+        put("duck.attack_ms", "100\n"); put("duck.release_ms", "1000\n");
+        apply_duck_settings(root);
+        CHECK(media_duck_attack_ms == 100 && media_duck_release_ms == 1000, "fade files not read");
+        reset(); load(SOURCE_SYSTEM, 2000, 1);
+        media_duck_state_q23 = DUCK_UNITY_Q23;
+        for (n = 0; n < (int32_t)(DEFAULT_RATE * 100 / 1000) / 2; ++n)
+            media_duck_advance(media_duck_target_q15(sources));
+        CHECK(media_duck_frame_q15 > MEDIA_DUCK_Q15 + 4096, "100 ms attack ran at the compiled speed");
+        for (n = 0; n < (int32_t)(DEFAULT_RATE * 100 / 1000); ++n)
+            media_duck_advance(media_duck_target_q15(sources));
+        CHECK(media_duck_frame_q15 == MEDIA_DUCK_Q15, "100 ms attack did not settle in its time");
+        load(SOURCE_SYSTEM, 0, 0);
+        for (n = 0; n < (int32_t)(DEFAULT_RATE * DUCK_RELEASE_MS / 1000) + 8; ++n)
+            media_duck_advance(media_duck_target_q15(sources));
+        CHECK(media_duck_frame_q15 < 32768, "1000 ms release ran at the compiled speed");
+        for (n = 0; n < (int32_t)DEFAULT_RATE; ++n)
+            media_duck_advance(media_duck_target_q15(sources));
+        CHECK(media_duck_frame_q15 == 32768, "1000 ms release did not settle in its time");
+        {
+            static const char *const bad[][2] = {
+                { "0\n", "9\n" }, { "501\n", "3001\n" }, { "abc\n", "-5\n" },
+                { "40 \n", "400\n\n" }, { "", "" },
+            };
+            size_t k;
+            for (k = 0; k < sizeof(bad) / sizeof(bad[0]); ++k) {
+                put("duck.attack_ms", bad[k][0]); put("duck.release_ms", bad[k][1]);
+                apply_duck_settings(root);
+                if (media_duck_attack_ms != DUCK_ATTACK_MS || media_duck_release_ms != DUCK_RELEASE_MS) {
+                    printf("FAIL: accepted fade '%s' '%s'\n", bad[k][0], bad[k][1]); ++fails;
+                }
+            }
+        }
+        put("duck.attack_ms", "1\n"); put("duck.release_ms", "3000\n"); apply_duck_settings(root);
+        CHECK(media_duck_attack_ms == 1 && media_duck_release_ms == 3000, "fade bounds rejected");
+        put("duck.attack_ms", NULL); put("duck.release_ms", NULL); apply_duck_settings(root);
+        CHECK(media_duck_attack_ms == DUCK_ATTACK_MS && media_duck_release_ms == DUCK_RELEASE_MS,
+              "removing the fade files did not restore the compiled times");
     }
     return fails != 0;
 }

@@ -269,7 +269,11 @@ audio playing, at the owner's level or the compiled one; a hold older than
 3 s, or dated in the future, is ignored. The duck fades rather than steps:
 about 40 ms down when priority audio or a hold appears and about 400 ms back
 up, so a reply that arrives in bursts does not make music pump. A period
-with no media in it snaps to the target, so music never starts mid-fade.
+with no media in it snaps to the target, so music never starts mid-fade. The
+fade times can be tried on a running device without a build: write a whole
+number of milliseconds to `/run/libreecho-audio/duck.attack_ms` (1..500) or
+`duck.release_ms` (10..3000); they are read once per period, and removing the
+file (or anything malformed) goes back to the compiled 40 ms / 400 ms.
 The first AirPlay period waits for matching marker/callback/ack identity;
 replacement callbacks retain the last valid gain temporarily without
 re-holding audio, then fail closed on prolonged ack loss. Generic media and
