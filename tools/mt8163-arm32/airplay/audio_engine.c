@@ -3410,6 +3410,13 @@ static int output_standby(struct pcm *pcm, unsigned int card,
 					"after standby failed\n");
 				return OUTPUT_STANDBY_FAILED;
 			}
+			/* Zeros written without rendering left the duck fade
+			 * where it was; start from the current target, as a
+			 * render with no media would have, so resumed music
+			 * does not open with a blip at the stale level. */
+			apply_duck_settings(root);
+			media_duck_state_q23 = media_duck_target_q15(sources) << 8;
+			media_duck_frame_q15 = media_duck_state_q23 >> 8;
 			SENDSPIN_TRACE("standby-resume");
 			return OUTPUT_STANDBY_RESUME;
 		}
