@@ -3218,7 +3218,8 @@ static int play_partial_tail(struct source_bus *sources, struct pcm *pcm,
 	render_period(sources, g_sendspin.stage, g_sendspin.stage_frames, output,
 		      dynamics, speaker, logical_master_gain(master), master_gain);
 	if (write_period(pcm, output, reference,
-			 ready_activity_mask(sources)) < 0) {
+			 reference_activity_mask(sources,
+						 g_sendspin.stage_frames)) < 0) {
 		fprintf(stderr, "audio-engine: PCM tail write failed: %s\n",
 			pcm_get_error(pcm));
 		return -1;
