@@ -1361,7 +1361,9 @@ static int logical_master_volume(const char *root);
 
 /* A logical 0..100 level file as audiod publishes it ("N" or "N\n");
  * -1 when absent, not a regular file, or malformed. */
-static int read_percent_file(const char *root, const char *name)
+/* A strict decimal min..max (one optional trailing newline) from a small
+ * regular file beside the buses; -1 when absent or malformed. */
+static int read_int_file(const char *root, const char *name, long min, long max)
 {
 	char path[256], text[16], *end;
 	struct stat st;
@@ -1387,9 +1389,14 @@ static int read_percent_file(const char *root, const char *name)
 	errno = 0;
 	value = strtol(text, &end, 10);
 	if (errno || end == text || (*end != '\n' && *end != '\0') ||
-	    (*end == '\n' && end[1] != '\0') || value < 0 || value > 100)
+	    (*end == '\n' && end[1] != '\0') || value < min || value > max)
 		return -1;
 	return (int)value;
+}
+
+static int read_percent_file(const char *root, const char *name)
+{
+	return read_int_file(root, name, 0, 100);
 }
 
 static int read_reply_volume(const char *root)
@@ -1413,6 +1420,15 @@ static int read_reply_volume(const char *root)
 #define DUCK_VOLUME_FILE "duck.volume"
 #define DUCK_HOLD_FILE "duck.hold"
 #define DUCK_HOLD_FRESH_S 3
+/* Fade times and their runtime override files: see "Duck fade" below. */
+#define DUCK_ATTACK_MS 40
+#define DUCK_RELEASE_MS 400
+#define DUCK_ATTACK_FILE "duck.attack_ms"
+#define DUCK_RELEASE_FILE "duck.release_ms"
+#define DUCK_ATTACK_MIN_MS 1
+#define DUCK_ATTACK_MAX_MS 500
+#define DUCK_RELEASE_MIN_MS 10
+#define DUCK_RELEASE_MAX_MS 3000
 static int32_t media_duck_q15 = MEDIA_DUCK_Q15;
 static int media_duck_hold;
 
@@ -1437,6 +1453,8 @@ static int duck_hold_fresh(const char *root, time_t now)
 	return st.st_mtime <= now + 1 && now - st.st_mtime <= DUCK_HOLD_FRESH_S;
 }
 
+static void media_duck_set_fade(int attack_ms, int release_ms);
+
 static void apply_duck_settings(const char *root)
 {
 	int percent = read_percent_file(root, DUCK_VOLUME_FILE);
@@ -1445,6 +1463,10 @@ static void apply_duck_settings(const char *root)
 	/* The hold applies at the compiled level too: music is always ducked
 	 * for a whole voice turn, and the owner's level only says how far. */
 	media_duck_hold = duck_hold_fresh(root, time(NULL));
+	media_duck_set_fade(read_int_file(root, DUCK_ATTACK_FILE, DUCK_ATTACK_MIN_MS,
+					  DUCK_ATTACK_MAX_MS),
+			    read_int_file(root, DUCK_RELEASE_FILE, DUCK_RELEASE_MIN_MS,
+					  DUCK_RELEASE_MAX_MS));
 }
 
 /*
@@ -1459,9 +1481,13 @@ static void apply_duck_settings(const char *root)
  * mixed; -1 outside the run loop means "no fade", so a caller of
  * mix_sources_frame() alone gets the target at once.  A period with no
  * media in it snaps the state to the target, since there is nothing to fade.
+ *
+ * The times are untuned by ear, so they can be tried on a running device
+ * without a build: duck.attack_ms (1..500) and duck.release_ms (10..3000)
+ * beside duck.volume, read once per period like it.  Absent or malformed
+ * means the compiled time.  The steps are worked out once per period, not
+ * per frame.
  */
-#define DUCK_ATTACK_MS 40
-#define DUCK_RELEASE_MS 400
 #define DUCK_UNITY_Q23 (32768 << 8)
 static int32_t media_duck_state_q23 = DUCK_UNITY_Q23;
 static int32_t media_duck_frame_q15 = -1;
@@ -1472,17 +1498,38 @@ static int32_t media_duck_step_q23(unsigned int ms)
 			 ((int64_t)DEFAULT_RATE * ms));
 }
 
+static int media_duck_attack_ms = DUCK_ATTACK_MS;
+static int media_duck_release_ms = DUCK_RELEASE_MS;
+static int32_t media_duck_attack_step = -1, media_duck_release_step = -1;
+
+/* Negative means the compiled time. */
+static void media_duck_set_fade(int attack_ms, int release_ms)
+{
+	attack_ms = attack_ms > 0 ? attack_ms : DUCK_ATTACK_MS;
+	release_ms = release_ms > 0 ? release_ms : DUCK_RELEASE_MS;
+	if (attack_ms != media_duck_attack_ms || media_duck_attack_step < 0) {
+		media_duck_attack_ms = attack_ms;
+		media_duck_attack_step = media_duck_step_q23((unsigned int)attack_ms);
+	}
+	if (release_ms != media_duck_release_ms || media_duck_release_step < 0) {
+		media_duck_release_ms = release_ms;
+		media_duck_release_step = media_duck_step_q23((unsigned int)release_ms);
+	}
+}
+
 /* Advance the fade by one frame toward target_q15 and publish the factor. */
 static void media_duck_advance(int32_t target_q15)
 {
 	int32_t target = target_q15 << 8;
 
+	if (media_duck_attack_step < 0)
+		media_duck_set_fade(-1, -1);
 	if (media_duck_state_q23 > target) {
-		media_duck_state_q23 -= media_duck_step_q23(DUCK_ATTACK_MS);
+		media_duck_state_q23 -= media_duck_attack_step;
 		if (media_duck_state_q23 < target)
 			media_duck_state_q23 = target;
 	} else if (media_duck_state_q23 < target) {
-		media_duck_state_q23 += media_duck_step_q23(DUCK_RELEASE_MS);
+		media_duck_state_q23 += media_duck_release_step;
 		if (media_duck_state_q23 > target)
 			media_duck_state_q23 = target;
 	}
